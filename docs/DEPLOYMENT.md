@@ -26,6 +26,7 @@ STORAGE_DIR=./storage
 WEB_DIST_DIR=./apps/web/dist
 HOST=0.0.0.0
 PORT=3000
+TZ=Asia/Shanghai
 AUTO_BACKUP_HOURS=24
 ASSET_SECRET=
 SETUP_TOKEN=
@@ -115,6 +116,8 @@ docker compose logs -f world
 
 Compose 默认发布到所有网卡的 `3000`。只供本机使用可在根 `.env` 加 `PUBLISH_HOST=127.0.0.1`；自定义外部端口可加 `PUBLISH_PORT=3080`，容器内部仍使用 3000。
 
+Compose 会将根 `.env` 中的 `TZ`、`AUTH_RATE_LIMIT`、`GENERAL_RATE_LIMIT` 和 `RATE_LIMIT_WINDOW_MS` 传入容器；未设置或留空时分别使用 `Asia/Shanghai`、`20`、`600` 和 `60000`。修改后运行 `docker compose up -d` 重新创建服务，使新配置生效；仅执行 `docker compose restart` 不会更新容器环境变量。
+
 容器以普通 `node` 用户运行，启动时执行 `migrate deploy`。命名卷 `world-data` 保存 SQLite，`world-storage` 保存附件与服务备份。默认容器会异常重启，健康检查请求 `/api/health`。
 
 首次创建空间前，用 `docker compose exec world cat /app/storage/.setup-token` 读取容器内的一次性验证码并填入页面；创建成功后生成的验证码文件会自动删除。可选环境变量 `SETUP_TOKEN` 可指定至少 32 字节且不超过 256 个字符的自定义值。
@@ -125,7 +128,7 @@ docker compose down
 
 上述停机保留数据卷。不要使用 `docker compose down -v` 进行日常停机。镜像内不包含宿主 `.env`、用户图片和数据库。
 
-2026-11-17 已在 Docker Desktop 的 Linux 引擎上实际构建并运行。隔离验收覆盖 Compose 命名卷与健康检查、首次建号、图片上传、重启后的记录/会话/照片持久化，以及 ZIP 下载恢复；测试容器和测试卷已清理。日常服务仍由本机 Node 运行，未切换或迁移真实数据。
+2026-12-03 已在 Docker Desktop 的 Linux 引擎上使用当前 Prisma 7 与最新代码实际构建并运行。隔离验收覆盖 Compose 配置传入、非 root 用户、数据库迁移、健康检查、首次建号、愿望收藏、图片上传、重启后的记录/会话/照片持久化，以及 ZIP 下载恢复；最终镜像内关键 API 源码与宿主文件哈希一致。测试容器、命名卷、网络与项目镜像已清理。日常服务仍由本机 Node 运行，未切换或迁移真实数据。
 
 ## 8. 备份、恢复和迁移
 

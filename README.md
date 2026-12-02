@@ -238,7 +238,9 @@ docker compose logs -f world
 
 访问 `http://localhost:3000`。第一次创建空间前，读取容器中的一次性验证码：`docker compose exec world cat /app/storage/.setup-token`。创建成功后该文件会自动删除。容器启动时应用数据库迁移，数据库和附件分别保存在 `world-data`、`world-storage` 命名卷。`.env` 中的 `ASSET_SECRET` 由 Compose 传入容器。停机可用 `docker compose down`；**不要加 `-v`，否则会删除数据卷**。
 
-容器与直接 Node 运行默认使用不同数据位置；切换部署方式需保留原账号身份，按部署说明中的离线迁移步骤操作。2026-11-17 的镜像构建、Compose 启动、健康检查、重启后记录与照片持久化，以及 ZIP 备份恢复均在本次 Prisma 7 迁移前验证；本轮 Docker 引擎未运行，因此尚未复验迁移后的 Docker 镜像与 Compose，详见 `docs/VERIFICATION.md`。
+根 `.env` 中的 `TZ`（默认 `Asia/Shanghai`）以及 `AUTH_RATE_LIMIT`、`GENERAL_RATE_LIMIT`、`RATE_LIMIT_WINDOW_MS` 同时适用于本地 Node 和 Compose；后三项默认分别为每个窗口 20 次认证请求、600 次普通请求和 60000 毫秒窗口。修改容器配置后运行 `docker compose up -d` 重新创建服务，配置才会生效。
+
+容器与直接 Node 运行默认使用不同数据位置；切换部署方式需保留原账号身份，按部署说明中的离线迁移步骤操作。2026-12-03 已使用当前 Prisma 7 版本完成隔离 Docker 验收：镜像构建、数据库迁移、Compose 健康检查、愿望收藏、图片处理、重启后数据与会话持久化，以及完整 ZIP 备份恢复均通过；测试容器与数据卷已清理。日常服务仍使用本机 Node，详见 `docs/VERIFICATION.md`。
 
 ## 数据与备份
 
