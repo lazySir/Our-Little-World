@@ -76,7 +76,7 @@ test('a completed wish converts once through a delayed failure and real retry on
     await expect(card).toContainText('已完成');
     const convert = card.getByRole('button', { name: '收藏为回忆', exact: true });
     await expect(convert).toBeVisible();
-    await page.route('**/api/memories', handler);
+    await page.route('**/api/wishes/*/memory', handler);
     await convert.dblclick();
     await firstPending;
     await expect(convert).toBeDisabled();
@@ -106,7 +106,7 @@ test('a completed wish converts once through a delayed failure and real retry on
     expect(postAttempts).toBe(2);
     const saved = page.waitForResponse(
       (response) =>
-        response.url().endsWith('/api/memories') &&
+        response.url().endsWith('/api/wishes/' + wish.id + '/memory') &&
         response.request().method() === 'POST' &&
         response.ok(),
     );
@@ -127,7 +127,13 @@ test('a completed wish converts once through a delayed failure and real retry on
       kind: 'couple',
       tags: ['愿望实现'],
       assetIds: [],
+      sourceWishId: wish.id,
     });
+    const duplicateRetry = await request.post(apiBase + '/wishes/' + wish.id + '/memory', {
+      headers,
+    });
+    expect(duplicateRetry.ok(), await duplicateRetry.text()).toBeTruthy();
+    expect((await duplicateRetry.json()).id).toBe(matching[0].id);
     await page.goto('/memories');
     await expect(page.locator('.el-skeleton')).toHaveCount(0);
     await page.getByPlaceholder('搜索回忆').fill(marker);
@@ -136,12 +142,48 @@ test('a completed wish converts once through a delayed failure and real retry on
     await expect(page.locator('.el-skeleton')).toHaveCount(0);
     await page.getByPlaceholder('搜索回忆').fill(marker);
     await expect(page.locator('article').filter({ hasText: title })).toHaveCount(1);
+    await page.goto('/wishes');
+    await expect(page.locator('.el-skeleton')).toHaveCount(0);
+    await page.getByPlaceholder('搜索愿望').fill(marker);
+    const reloadedWish = page.locator('article').filter({ hasText: title });
+    await expect(reloadedWish.getByRole('button', { name: '已收藏为回忆' })).toBeDisabled();
+    await expect(reloadedWish).toContainText(title);
+    const afterReload = await request.get(apiBase + '/wishes', { headers });
+    expect((await afterReload.json()).find((item) => item.id === wish.id).memoryId).toBe(
+      matching[0].id,
+    );
+    await page.reload();
+    await expect(page.locator('.el-skeleton')).toHaveCount(0);
+    await page.getByPlaceholder('搜索愿望').fill(marker);
+    await expect(
+      page
+        .locator('article')
+        .filter({ hasText: title })
+        .getByRole('button', { name: '已收藏为回忆' }),
+    ).toBeDisabled();
+    const polishedWish = await request.patch(`${apiBase}/wishes/${wish.id}`, {
+      headers,
+      data: {
+        title: '一起看海边日落',
+        description: '把完成的心愿好好收藏为我们的回忆',
+      },
+    });
+    expect(polishedWish.ok(), await polishedWish.text()).toBeTruthy();
+    await page.reload();
+    await expect(page.locator('.el-skeleton')).toHaveCount(0);
+    await page.getByPlaceholder('搜索愿望').fill('一起看海边日落');
+    const polishedCard = page.locator('article').filter({ hasText: '一起看海边日落' });
+    await expect(polishedCard.getByRole('button', { name: '已收藏为回忆' })).toBeDisabled();
+    await page.screenshot({
+      path: 'docs/images/readme/web-wish-memory-mobile.png',
+      fullPage: true,
+    });
     expect(errors).toEqual([]);
   } finally {
     releaseFailure();
     releaseRetry();
     await Promise.allSettled(tasks);
-    await page.unroute('**/api/memories', handler);
+    await page.unroute('**/api/wishes/*/memory', handler);
     const memories = await request.get(`${apiBase}/memories`, { headers });
     if (memories.ok())
       for (const memory of (await memories.json()).filter((memory) => memory.title === title)) {

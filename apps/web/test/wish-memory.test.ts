@@ -187,15 +187,8 @@ test('a delayed Web wish conversion shows progress and a double click writes and
     for (const write of s.writes) write.resolve({ id: 'memory-saved' });
     await Promise.all([first, repeated]);
   }
-  assert.equal(s.writes[0].path, '/memories');
-  assert.deepEqual(s.writes[0].body, {
-    title: s.wish.title,
-    content: s.wish.description,
-    date: domain.today(),
-    assetIds: [],
-    tags: ['愿望实现'],
-    kind: 'couple',
-  });
+  assert.equal(s.writes[0].path, `/wishes/${s.wish.id}/memory`);
+  assert.equal(s.writes[0].body, undefined);
   assert.deepEqual(s.successes, ['已把完成的愿望收藏为回忆']);
   assert.deepEqual(s.errors, []);
   assert.equal(s.action().props.loading, false);
@@ -241,4 +234,12 @@ test('a successful Web wish conversion disables the action and blocks a duplicat
   const repeated = s.action().props.onClick();
   await repeated;
   assert.equal(s.writes.length, 1, 'A converted wish must not create a duplicate memory');
+});
+
+test('a wish converted before page reload stays marked from its server record', () => {
+  const s = setup();
+  s.view.items.value[0].memoryId = 'memory-persisted';
+
+  assert.equal(s.action().props.disabled, true);
+  assert.equal(textOf(s.action()), '已收藏为回忆');
 });

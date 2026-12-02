@@ -184,6 +184,9 @@ export async function createApp(options: { logger?: boolean } = {}): Promise<Wor
       update(req, id, body) {
         return resources.save(kind, req.user, body, id);
       }
+      toMemory(req, id) {
+        return resources.toMemory(req.user, id);
+      }
       remove(req, id) {
         return resources.remove(kind, req.user, id);
       }
@@ -192,6 +195,7 @@ export async function createApp(options: { logger?: boolean } = {}): Promise<Wor
     Controller(kind)(ResourceController);
     route(ResourceController, Get, 'list', '', [Req()]);
     route(ResourceController, Post, 'create', '', [Req(), Body()]);
+    if (kind === 'wishes') route(ResourceController, Post, 'toMemory', ':id/memory', [Req(), Param('id')]);
     route(ResourceController, Patch, 'update', ':id', [Req(), Param('id'), Body()]);
     route(ResourceController, Delete, 'remove', ':id', [Req(), Param('id')]);
     controllers.push(ResourceController);

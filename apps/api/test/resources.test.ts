@@ -99,6 +99,134 @@ test('all domain modules persist, update, list and delete records', async () => 
   }
 });
 
+test('completed wishes convert to one durable memory and keep the link through edits, reopen and wish deletion', async (t) => {
+  const wish = await api.post('/api/wishes').set(auth()).send({
+    title: '一起看海',
+    description: '终于去了海边',
+    status: 'done',
+  });
+  assert.equal(wish.status, 201, JSON.stringify(wish.body));
+
+  const first = await api.post(`/api/wishes/${wish.body.id}/memory`).set(auth());
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  assert.equal(first.body.sourceWishId, wish.body.id);
+
+  const concurrentRetries = await Promise.all(
+    Array.from({ length: 12 }, (_, index) =>
+      api
+        .post('/api/wishes/' + wish.body.id + '/memory')
+        .set(index % 2 ? auth() : { Authorization: 'Bearer ' + partnerToken }),
+    ),
+  );
+  assert.ok(concurrentRetries.every((response: any) => response.status === 201));
+  assert.ok(concurrentRetries.every((response: any) => response.body.id === first.body.id));
+
+  const linkedWish = (await api.get('/api/wishes').set(auth())).body.find(
+    (row: any) => row.id === wish.body.id,
+  );
+  assert.equal(linkedWish.memoryId, first.body.id);
+  const edited = await api
+    .patch(`/api/memories/${first.body.id}`)
+    .set(auth())
+    .send({ title: '已经实现：一起看海', sourceWishId: 'caller-forged-source' });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(edited.body.sourceWishId, wish.body.id);
+
+  const reopened = await api
+    .patch(`/api/wishes/${wish.body.id}`)
+    .set(auth())
+    .send({ status: 'todo' });
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+  assert.equal(
+    (await api.get('/api/wishes').set({ Authorization: `Bearer ${partnerToken}` })).body.find(
+      (row: any) => row.id === wish.body.id,
+    ).memoryId,
+    first.body.id,
+  );
+
+  assert.equal((await api.delete(`/api/wishes/${wish.body.id}`).set(auth())).status, 200);
+  const afterWishDeletion = await api.post(`/api/wishes/${wish.body.id}/memory`).set(auth());
+  assert.equal(afterWishDeletion.status, 201, JSON.stringify(afterWishDeletion.body));
+  assert.equal(afterWishDeletion.body.id, first.body.id);
+  assert.equal(
+    (await api.get('/api/memories').set(auth())).body.filter(
+      (row: any) => row.sourceWishId === wish.body.id,
+    ).length,
+    1,
+  );
+  t.after(async () => {
+    await api.delete(`/api/memories/${first.body.id}`).set(auth());
+  });
+});
+
+test('ordinary memory creation ignores a caller-supplied wish link', async (t) => {
+  const memory = await api.post('/api/memories').set(auth()).send({
+    title: '普通回忆',
+    date: '2026-11-21',
+    sourceWishId: 'caller-forged-source',
+  });
+  assert.equal(memory.status, 201, JSON.stringify(memory.body));
+  assert.equal(memory.body.sourceWishId, null);
+  t.after(async () => {
+    await api.delete(`/api/memories/${memory.body.id}`).set(auth());
+  });
+});
+
+test('wish-memory conversion requires a completed wish and respects space ownership', async (t) => {
+  const unfinished = await api.post('/api/wishes').set(auth()).send({ title: '以后再说' });
+  assert.equal(unfinished.status, 201);
+  const rejected = await api.post(`/api/wishes/${unfinished.body.id}/memory`).set(auth());
+  assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+  assert.equal((await api.get('/api/memories').set(auth())).body.length, 0);
+
+  const { createPrismaClient } = await import('../src/db/client');
+  const db = createPrismaClient();
+  let foreignSpaceId: string | undefined;
+  let foreignWishId: string | undefined;
+  try {
+    const foreignSpace = await db.space.create({ data: { name: '其他空间', startDate: '2024-01-01' } });
+    foreignSpaceId = foreignSpace.id;
+    const foreignUser = await db.user.create({
+      data: {
+        username: `foreign_${Date.now()}`,
+        nickname: '陌生人',
+        passwordHash: 'not-used',
+        spaceId: foreignSpace.id,
+      },
+    });
+    const foreignWish = await db.entry.create({
+      data: {
+        kind: 'wishes',
+        data: JSON.stringify({
+          title: '别人的愿望',
+          description: '',
+          category: 'life',
+          status: 'done',
+          targetDate: null,
+          completedAt: new Date().toISOString(),
+        }),
+        spaceId: foreignSpace.id,
+        authorId: foreignUser.id,
+      },
+    });
+    foreignWishId = foreignWish.id;
+
+    const hidden = await api.post(`/api/wishes/${foreignWish.id}/memory`).set(auth());
+    assert.equal(hidden.status, 404, JSON.stringify(hidden.body));
+    assert.equal((await api.get('/api/memories').set(auth())).body.length, 0);
+    assert.equal(
+      (await api
+        .post(`/api/wishes/${unfinished.body.id}/memory`)
+        .set({ Authorization: `Bearer ${partnerToken}` })).status,
+      409,
+    );
+  } finally {
+    if (foreignWishId) await db.entry.deleteMany({ where: { id: foreignWishId } });
+    if (foreignSpaceId) await db.space.deleteMany({ where: { id: foreignSpaceId } });
+    await db.$disconnect();
+  }
+});
+
 test('pregnancy records stay date-based, validated and visible to both space members', async () => {
   const created = await api
     .post('/api/pregnancy')

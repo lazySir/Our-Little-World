@@ -39,6 +39,8 @@ export interface LivingRecord {
   status?: string;
   targetDate?: string;
   completedAt?: string;
+  memoryId?: string | null;
+  sourceWishId?: string | null;
   priceCents?: number;
   amountCents?: number;
   payer?: string;

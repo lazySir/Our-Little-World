@@ -32,6 +32,7 @@ export class ResourcesService {
       select: { nickname: true },
     });
     result.author = author;
+    if (entry.kind === 'memories') result.sourceWishId = data.sourceWishId ?? null;
     if (entry.kind === 'letters') {
       result.isLocked = data.unlockDate > today();
       if (result.isLocked) delete result.content;
@@ -59,7 +60,29 @@ export class ResourcesService {
       where: { kind, spaceId: user.spaceId },
       orderBy: { createdAt: 'desc' },
     });
-    return Promise.all(rows.map((row) => this.shape(row, user)));
+    const memoryIdsByWishId = new Map<string, string>();
+    if (kind === 'wishes' && rows.length) {
+      const wishIds = new Set(rows.map((row) => row.id));
+      const conversions = await this.db.$queryRaw<
+        Array<{ id: string; sourceWishId: string }>
+      >`
+        SELECT "id", json_extract("data", '$.sourceWishId') AS "sourceWishId"
+        FROM "Entry"
+        WHERE "kind" = 'memories'
+          AND "spaceId" = ${user.spaceId}
+          AND json_type("data", '$.sourceWishId') = 'text'
+      `;
+      for (const conversion of conversions)
+        if (wishIds.has(conversion.sourceWishId))
+          memoryIdsByWishId.set(conversion.sourceWishId, conversion.id);
+    }
+    return Promise.all(
+      rows.map(async (row) => {
+        const result = await this.shape(row, user);
+        if (kind === 'wishes') result.memoryId = memoryIdsByWishId.get(row.id) ?? null;
+        return result;
+      }),
+    );
   }
   async get(kind: string, id: string, user: SpaceUser) {
     const entry = await this.db.entry.findFirst({ where: { id, kind, spaceId: user.spaceId } });
@@ -127,6 +150,10 @@ export class ResourcesService {
       const patch = schemas.orders.pick({ status: true, note: true }).parse(merged);
       data = { ...JSON.parse(existing.data), ...patch };
     } else data = await this.validate(kind, merged, user, existing);
+    if (kind === 'memories' && existing) {
+      const sourceWishId = JSON.parse(existing.data).sourceWishId;
+      if (typeof sourceWishId === 'string') data.sourceWishId = sourceWishId;
+    }
     if (kind === 'moods' && !id) {
       const rows = await this.db.entry.findMany({
         where: { kind, spaceId: user.spaceId, authorId: user.id },
@@ -138,6 +165,58 @@ export class ResourcesService {
       : await this.db.entry.create({
           data: { kind, data: JSON.stringify(data), spaceId: user.spaceId, authorId: user.id },
         });
+    return this.shape(entry, user);
+  }
+  async toMemory(user: SpaceUser, wishId: string) {
+    const findConversion = async () => {
+      const rows = await this.db.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Entry"
+        WHERE "kind" = 'memories'
+          AND "spaceId" = ${user.spaceId}
+          AND json_type("data", '$.sourceWishId') = 'text'
+          AND json_extract("data", '$.sourceWishId') = ${wishId}
+        LIMIT 1
+      `;
+      return rows[0]
+        ? this.db.entry.findUnique({ where: { id: rows[0].id } })
+        : null;
+    };
+    const existing = await findConversion();
+    if (existing) return this.shape(existing, user);
+
+    const wish = await this.get('wishes', wishId, user);
+    const source = JSON.parse(wish.data) as ResourceData;
+    if (source.status !== 'done') fail(409, '请先完成愿望再收藏为回忆');
+
+    const data = await this.validate(
+      'memories',
+      {
+        title: source.title,
+        content: source.description || '',
+        date: today(),
+        assetIds: [],
+        tags: ['愿望实现'],
+        kind: 'couple',
+      },
+      user,
+    );
+    data.sourceWishId = wishId;
+    let entry: Entry;
+    try {
+      entry = await this.db.entry.create({
+        data: {
+          kind: 'memories',
+          data: JSON.stringify(data),
+          spaceId: user.spaceId,
+          authorId: user.id,
+        },
+      });
+    } catch (error) {
+      // A second server process may win the unique-index race after our initial lookup.
+      const winner = await findConversion();
+      if (!winner) throw error;
+      entry = winner;
+    }
     return this.shape(entry, user);
   }
   async remove(kind: string, user: SpaceUser, id: string) {

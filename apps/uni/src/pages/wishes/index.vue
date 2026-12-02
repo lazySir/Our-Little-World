@@ -69,9 +69,9 @@
             size="small"
             plain
             :loading="convertingId === item.id"
-            :disabled="!!convertingId || convertedWishIds.has(item.id)"
+            :disabled="!!convertingId || !!item.memoryId"
             @click="toMemory(item)"
-            >{{ convertedWishIds.has(item.id) ? '已收藏为回忆' : '收藏为回忆' }}</wd-button
+            >{{ item.memoryId ? '已收藏为回忆' : '收藏为回忆' }}</wd-button
           >
         </view>
       </view>
@@ -130,8 +130,7 @@ const { session, items, hasLoaded, loading, error, saving, editor, formError, lo
 const query = ref(''),
   filter = ref('all'),
   editing = ref(null),
-  convertingId = ref(''),
-  convertedWishIds = ref(new Set<string>());
+  convertingId = ref('');
 const tabs = [
   { value: 'all', label: '全部' },
   { value: 'todo', label: '还没完成' },
@@ -219,18 +218,11 @@ async function toggle(item) {
   }
 }
 async function toMemory(item) {
-  if (convertingId.value || convertedWishIds.value.has(item.id)) return;
+  if (convertingId.value || item.memoryId) return;
   convertingId.value = item.id;
   try {
-    await request('/memories', 'POST', {
-      title: item.title,
-      content: item.description || '',
-      date: today(),
-      tags: ['愿望完成'],
-      assetIds: [],
-      kind: 'couple',
-    });
-    convertedWishIds.value = new Set([...convertedWishIds.value, item.id]);
+    const memory = await request(`/wishes/${item.id}/memory`, 'POST');
+    item.memoryId = memory.id;
     notify('已经放入回忆相册', 'success');
     navigate('/pages/memories/index');
   } catch (e) {

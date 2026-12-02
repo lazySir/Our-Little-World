@@ -98,6 +98,70 @@ async function upload(color: string) {
   return response.body;
 }
 
+async function rewriteBackupMemoryPayload(
+  backup: Buffer,
+  memoryId: string,
+  rewrite: (payload: string) => string,
+) {
+  const archive = new AdmZip(backup);
+  const data = JSON.parse(archive.readAsText('data.json'));
+  const memory = data.entries.find((entry: any) => entry.id === memoryId && entry.kind === 'memories');
+  assert.ok(memory, 'The backup must contain the linked memory');
+  memory.data = rewrite(memory.data);
+
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'world-backup-rewrite-'));
+  const snapshotPath = path.join(temporaryDirectory, 'database.sqlite');
+  const { createPrismaClient } = await import('../src/db/client');
+  const snapshotDb = createPrismaClient('file:' + snapshotPath.replace(/\\/g, '/'));
+  try {
+    await writeFile(snapshotPath, archive.readFile('database.sqlite')!);
+    await snapshotDb.$connect();
+    await snapshotDb.$executeRawUnsafe(
+      'UPDATE "Entry" SET "data" = ? WHERE "id" = ?',
+      memory.data,
+      memoryId,
+    );
+  } finally {
+    await snapshotDb.$disconnect();
+  }
+  try {
+    archive.updateFile('data.json', Buffer.from(JSON.stringify(data)));
+    archive.updateFile('database.sqlite', await readFile(snapshotPath));
+    return archive.toBuffer();
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
+async function rewriteBackupMemorySource(backup: Buffer, memoryId: string, sourceWishId: string) {
+  return rewriteBackupMemoryPayload(backup, memoryId, (raw) => {
+    const payload = JSON.parse(raw);
+    payload.sourceWishId = sourceWishId;
+    return JSON.stringify(payload);
+  });
+}
+
+async function removeWishMemoryIndex(backup: Buffer) {
+  const archive = new AdmZip(backup);
+  const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'world-backup-legacy-'));
+  const snapshotPath = path.join(temporaryDirectory, 'database.sqlite');
+  const { createPrismaClient } = await import('../src/db/client');
+  const snapshotDb = createPrismaClient('file:' + snapshotPath.replace(/\\/g, '/'));
+  try {
+    await writeFile(snapshotPath, archive.readFile('database.sqlite')!);
+    await snapshotDb.$connect();
+    await snapshotDb.$executeRawUnsafe('DROP INDEX IF EXISTS "Entry_memory_source_wish_key"');
+  } finally {
+    await snapshotDb.$disconnect();
+  }
+  try {
+    archive.updateFile('database.sqlite', await readFile(snapshotPath));
+    return archive.toBuffer();
+  } finally {
+    await rm(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
 test('a successful restore removes unreferenced uploads without deleting another space assets', async (t) => {
   const retained = await upload('#e5bbaa');
   const backup = await api.get('/api/backup/download').set(auth()).buffer(true).parse(binary);
@@ -279,6 +343,349 @@ test('backup restore preserves legacy SQLite DateTime values at millisecond prec
     assert.equal(result.updatedAt.getTime(), timestamp.getTime());
   } finally {
     await db.$disconnect();
+  }
+});
+
+test('restore accepts an orphaned wish memory from a legacy SQLite snapshot and keeps conversion idempotent', async (t) => {
+  const wish = await api.post('/api/wishes').set(auth()).send({
+    title: '后来删掉的愿望',
+    status: 'done',
+  });
+  assert.equal(wish.status, 201, JSON.stringify(wish.body));
+  const memory = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+  assert.equal(memory.status, 201, JSON.stringify(memory.body));
+  assert.equal((await api.delete('/api/wishes/' + wish.body.id).set(auth())).status, 200);
+
+  const backup = await api.get('/api/backup/download').set(auth()).buffer(true).parse(binary);
+  assert.equal(backup.status, 200, JSON.stringify(backup.body));
+  const archive = new AdmZip(backup.body);
+  assert.equal(
+    JSON.parse(archive.readAsText('data.json')).entries.some((entry: any) => entry.id === wish.body.id),
+    false,
+    'The exported memory must retain its link after the source wish is deleted',
+  );
+  const legacyBackup = await removeWishMemoryIndex(backup.body);
+  const restore = await api
+    .post('/api/backup/restore')
+    .set(auth())
+    .attach('file', legacyBackup, { filename: 'legacy-wish-memory.zip' });
+  assert.equal(restore.status, 201, JSON.stringify(restore.body));
+
+  const { createPrismaClient } = await import('../src/db/client');
+  const db = createPrismaClient();
+  try {
+    const indexes = await db.$queryRawUnsafe<Array<{ name: string }>>(
+      'SELECT name FROM sqlite_master WHERE type = \'index\' AND name = \'Entry_memory_source_wish_key\'',
+    );
+    assert.equal(indexes.length, 1, 'The active database must retain the conversion index');
+    const existingMemory = await db.entry.findUniqueOrThrow({ where: { id: memory.body.id } });
+    await assert.rejects(
+      db.entry.create({
+        data: {
+          kind: 'memories',
+          data: existingMemory.data,
+          spaceId: existingMemory.spaceId,
+          authorId: existingMemory.authorId,
+        },
+      }),
+      (error: any) => error.code === 'P2002',
+      'The partial unique index must prevent a second memory with the same wish source',
+    );
+    const retry = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+    assert.equal(retry.status, 201, JSON.stringify(retry.body));
+    assert.equal(retry.body.id, memory.body.id);
+    assert.equal(
+      (await api.get('/api/memories').set(auth())).body.filter(
+        (row: any) => row.sourceWishId === wish.body.id,
+      ).length,
+      1,
+    );
+  } finally {
+    await db.$disconnect();
+  }
+  t.after(async () => {
+    await api.delete('/api/memories/' + memory.body.id).set(auth());
+  });
+});
+
+test('restore rejects wish-memory links to an existing non-wish or foreign-space wish', async (t) => {
+  const wish = await api.post('/api/wishes').set(auth()).send({
+    title: '校验愿望来源',
+    status: 'done',
+  });
+  assert.equal(wish.status, 201, JSON.stringify(wish.body));
+  const memory = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+  assert.equal(memory.status, 201, JSON.stringify(memory.body));
+  const unrelatedMemory = await api.post('/api/memories').set(auth()).send({
+    title: '无关回忆',
+    date: '2026-11-21',
+  });
+  assert.equal(unrelatedMemory.status, 201, JSON.stringify(unrelatedMemory.body));
+  const backup = await api.get('/api/backup/download').set(auth()).buffer(true).parse(binary);
+  assert.equal(backup.status, 200, JSON.stringify(backup.body));
+
+  const { createPrismaClient } = await import('../src/db/client');
+  const db = createPrismaClient();
+  let foreignSpaceId: string | undefined;
+  let foreignWishId: string | undefined;
+  try {
+    const foreignSpace = await db.space.create({ data: { name: '链接校验空间', startDate: '2024-01-01' } });
+    foreignSpaceId = foreignSpace.id;
+    const foreignUser = await db.user.create({
+      data: {
+        username: 'link_check_' + Date.now() + '_' + Math.floor(Math.random() * 100000),
+        nickname: '校验用户',
+        passwordHash: 'not-used',
+        spaceId: foreignSpace.id,
+      },
+    });
+    const foreignWish = await db.entry.create({
+      data: {
+        kind: 'wishes',
+        data: JSON.stringify({
+          title: '外部愿望',
+          description: '',
+          category: 'life',
+          status: 'done',
+          targetDate: null,
+          completedAt: new Date().toISOString(),
+        }),
+        spaceId: foreignSpace.id,
+        authorId: foreignUser.id,
+      },
+    });
+    foreignWishId = foreignWish.id;
+
+    const nonWishSource = await rewriteBackupMemorySource(backup.body, memory.body.id, unrelatedMemory.body.id);
+    const invalidNonWish = await api
+      .post('/api/backup/restore')
+      .set(auth())
+      .attach('file', nonWishSource, { filename: 'invalid-non-wish-source.zip' });
+    assert.equal(invalidNonWish.status, 400, JSON.stringify(invalidNonWish.body));
+
+    const foreignSource = await rewriteBackupMemorySource(backup.body, memory.body.id, foreignWish.id);
+    const invalidForeign = await api
+      .post('/api/backup/restore')
+      .set(auth())
+      .attach('file', foreignSource, { filename: 'invalid-foreign-source.zip' });
+    assert.equal(invalidForeign.status, 400, JSON.stringify(invalidForeign.body));
+  } finally {
+    if (foreignWishId) await db.entry.deleteMany({ where: { id: foreignWishId } });
+    if (foreignSpaceId) await db.space.deleteMany({ where: { id: foreignSpaceId } });
+    await db.$disconnect();
+  }
+  t.after(async () => {
+    await api.delete('/api/wishes/' + wish.body.id).set(auth());
+    await api.delete('/api/memories/' + memory.body.id).set(auth());
+    await api.delete('/api/memories/' + unrelatedMemory.body.id).set(auth());
+  });
+});
+
+for (const foreignLast of [false, true]) {
+  test(
+    foreignLast
+      ? 'restore rejects duplicate wish-source keys ending in a foreign wish without changing data'
+      : 'restore normalizes duplicate wish-source keys before SQLite lookup and conversion',
+    async (t) => {
+      const wish = await api.post('/api/wishes').set(auth()).send({
+        title: '重复键恢复愿望',
+        status: 'done',
+      });
+      assert.equal(wish.status, 201, JSON.stringify(wish.body));
+      const memory = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+      assert.equal(memory.status, 201, JSON.stringify(memory.body));
+      const { createPrismaClient } = await import('../src/db/client');
+      const db = createPrismaClient();
+      let foreignSpaceId: string | undefined;
+      let foreignWishId: string | undefined;
+      t.after(async () => {
+        await db.entry.deleteMany({
+          where: { id: { in: [wish.body.id, memory.body.id, ...(foreignWishId ? [foreignWishId] : [])] } },
+        });
+        if (foreignSpaceId) await db.space.deleteMany({ where: { id: foreignSpaceId } });
+        await db.$disconnect();
+      });
+
+      const foreignSpace = await db.space.create({
+        data: { name: '重复键外部空间', startDate: '2024-01-01' },
+      });
+      foreignSpaceId = foreignSpace.id;
+      const foreignUser = await db.user.create({
+        data: {
+          username: `duplicate_source_${foreignLast}_${Date.now()}`,
+          nickname: '外部用户',
+          passwordHash: 'not-used',
+          spaceId: foreignSpace.id,
+        },
+      });
+      const foreignWish = await db.entry.create({
+        data: {
+          kind: 'wishes',
+          data: JSON.stringify({ title: '其他空间愿望', status: 'done' }),
+          spaceId: foreignSpace.id,
+          authorId: foreignUser.id,
+        },
+      });
+      foreignWishId = foreignWish.id;
+
+      const originalMemory = await db.entry.findUniqueOrThrow({ where: { id: memory.body.id } });
+      const preservedMetadata = { archiveVersion: 1, caption: '保留旧备份附加字段' };
+      const originalPayload = {
+        ...JSON.parse(originalMemory.data),
+        importMetadata: preservedMetadata,
+      };
+      await db.entry.update({
+        where: { id: memory.body.id },
+        data: { data: JSON.stringify(originalPayload) },
+      });
+      const backup = await api.get('/api/backup/download').set(auth()).buffer(true).parse(binary);
+      assert.equal(backup.status, 200, JSON.stringify(backup.body));
+      const duplicateSourceBackup = await rewriteBackupMemoryPayload(
+        backup.body,
+        memory.body.id,
+        (raw) => {
+          const payload = JSON.parse(raw);
+          delete payload.sourceWishId;
+          const firstSource = foreignLast ? wish.body.id : foreignWish.id;
+          const lastSource = foreignLast ? foreignWish.id : wish.body.id;
+          return `${JSON.stringify(payload).slice(0, -1)},"sourceWishId":${JSON.stringify(firstSource)},"sourceWishId":${JSON.stringify(lastSource)}}`;
+        },
+      );
+      const beforeRestore = await api.get('/api/backup/export').set(auth());
+      assert.equal(beforeRestore.status, 200);
+      const restore = await api
+        .post('/api/backup/restore')
+        .set(auth())
+        .attach('file', duplicateSourceBackup, { filename: 'duplicate-wish-source.zip' });
+
+      if (foreignLast) {
+        assert.equal(restore.status, 400, JSON.stringify(restore.body));
+        const afterRestore = await api.get('/api/backup/export').set(auth());
+        assert.equal(afterRestore.status, 200);
+        const { exportedAt: beforeExportedAt, ...beforeData } = beforeRestore.body;
+        const { exportedAt: afterExportedAt, ...afterData } = afterRestore.body;
+        assert.deepEqual(afterData, beforeData, 'rejected duplicate keys must not change current data');
+        assert.deepEqual(
+          await db.entry.findUniqueOrThrow({ where: { id: foreignWish.id } }),
+          foreignWish,
+        );
+        return;
+      }
+
+      assert.equal(restore.status, 201, JSON.stringify(restore.body));
+      const sqlSource = await db.$queryRaw<Array<{ sourceWishId: string }>>`
+        SELECT json_extract("data", '$.sourceWishId') AS "sourceWishId"
+        FROM "Entry" WHERE "id" = ${memory.body.id}
+      `;
+      assert.equal(sqlSource[0].sourceWishId, wish.body.id, 'SQLite must see the validated source');
+      const storedMemory = await db.entry.findUniqueOrThrow({ where: { id: memory.body.id } });
+      assert.equal(storedMemory.data, JSON.stringify(JSON.parse(storedMemory.data)));
+      assert.deepEqual(JSON.parse(storedMemory.data).importMetadata, preservedMetadata);
+      assert.equal(storedMemory.authorId, originalMemory.authorId);
+      assert.equal(storedMemory.createdAt.getTime(), originalMemory.createdAt.getTime());
+      const shapedMemory = (await api.get('/api/memories').set(auth())).body.find(
+        (row: any) => row.id === memory.body.id,
+      );
+      assert.equal(shapedMemory.sourceWishId, wish.body.id);
+      assert.deepEqual(shapedMemory.importMetadata, preservedMetadata);
+      const listedWish = (await api.get('/api/wishes').set(auth())).body.find(
+        (row: any) => row.id === wish.body.id,
+      );
+      assert.equal(listedWish.memoryId, memory.body.id);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const retry = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+        assert.equal(retry.status, 201, JSON.stringify(retry.body));
+        assert.equal(retry.body.id, memory.body.id);
+        assert.equal(retry.body.sourceWishId, wish.body.id);
+      }
+      const linkedMemories = await db.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Entry"
+        WHERE "kind" = 'memories' AND "spaceId" = ${storedMemory.spaceId}
+          AND json_extract("data", '$.sourceWishId') = ${wish.body.id}
+      `;
+      assert.deepEqual(linkedMemories.map((row) => row.id), [memory.body.id]);
+      assert.equal(
+        (await api.get('/api/memories').set(auth())).body.filter(
+          (row: any) => row.sourceWishId === wish.body.id,
+        ).length,
+        1,
+      );
+    },
+  );
+}
+
+test('modern backup round-trip restores a wish-memory link and preserves retry identity', async (t) => {
+  const wish = await api.post('/api/wishes').set(auth()).send({
+    title: '备份往返愿望',
+    description: '一起完成的旅行',
+    status: 'done',
+  });
+  assert.equal(wish.status, 201, JSON.stringify(wish.body));
+  const memory = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+  assert.equal(memory.status, 201, JSON.stringify(memory.body));
+  const backup = await api.get('/api/backup/download').set(auth()).buffer(true).parse(binary);
+  assert.equal(backup.status, 200, JSON.stringify(backup.body));
+
+  assert.equal((await api.delete('/api/wishes/' + wish.body.id).set(auth())).status, 200);
+  const restore = await api
+    .post('/api/backup/restore')
+    .set(auth())
+    .attach('file', backup.body, { filename: 'wish-memory-roundtrip.zip' });
+  assert.equal(restore.status, 201, JSON.stringify(restore.body));
+  const restoredWish = (await api.get('/api/wishes').set(auth())).body.find(
+    (row: any) => row.id === wish.body.id,
+  );
+  assert.equal(restoredWish.memoryId, memory.body.id);
+  const restoredMemory = (await api.get('/api/memories').set(auth())).body.find(
+    (row: any) => row.id === memory.body.id,
+  );
+  assert.equal(restoredMemory.sourceWishId, wish.body.id);
+
+  const retry = await api.post('/api/wishes/' + wish.body.id + '/memory').set(auth());
+  assert.equal(retry.status, 201, JSON.stringify(retry.body));
+  assert.equal(retry.body.id, memory.body.id);
+  t.after(async () => {
+    await api.delete('/api/wishes/' + wish.body.id).set(auth());
+    await api.delete('/api/memories/' + memory.body.id).set(auth());
+  });
+});
+
+test('migrate deploy creates the wish conversion index when an older local database is missing it', async () => {
+  const oldDatabaseDirectory = await mkdtemp(path.join(os.tmpdir(), 'world-old-database-'));
+  const oldDatabasePath = path.join(oldDatabaseDirectory, 'old.db');
+  const databaseUrl = 'file:' + oldDatabasePath.replace(/\\/g, '/');
+  const migrate = () =>
+    execFileSync(
+      process.execPath,
+      [require.resolve('prisma/build/index.js'), 'migrate', 'deploy', '--config', 'prisma.config.ts'],
+      {
+        cwd: path.join(__dirname, '..'),
+        stdio: 'pipe',
+        env: { ...process.env, DATABASE_URL: databaseUrl, RUST_LOG: 'info' },
+      },
+    );
+  const { createPrismaClient } = await import('../src/db/client');
+  const oldDb = createPrismaClient(databaseUrl);
+  try {
+    migrate();
+    await oldDb.$connect();
+    await oldDb.$executeRawUnsafe('DROP INDEX "Entry_memory_source_wish_key"');
+    await oldDb.$executeRawUnsafe(
+      'DELETE FROM "_prisma_migrations" WHERE migration_name = ?',
+      '20261121000000_wish_memory_conversion',
+    );
+    await oldDb.$disconnect();
+
+    migrate();
+
+    await oldDb.$connect();
+    const indexes = await oldDb.$queryRawUnsafe<Array<{ name: string }>>(
+      'SELECT name FROM sqlite_master WHERE type = \'index\' AND name = \'Entry_memory_source_wish_key\'',
+    );
+    assert.equal(indexes.length, 1);
+  } finally {
+    await oldDb.$disconnect().catch(() => {});
+    await rm(oldDatabaseDirectory, { recursive: true, force: true });
   }
 });
 

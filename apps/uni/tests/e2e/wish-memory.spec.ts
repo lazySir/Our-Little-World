@@ -112,6 +112,7 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
     },
   });
   expect(created.ok(), await created.text()).toBeTruthy();
+  const wish = await created.json();
   await visit(page, 'wishes', '一起做');
   const card = page.locator('.card').filter({ hasText: title });
   const convert = card.locator('uni-button').filter({ hasText: '收藏为回忆' });
@@ -138,10 +139,11 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
     tasks.push(task);
     return task;
   };
-  await page.route(`${api}/memories`, intercept);
+  const conversionUrl = `${api}/wishes/${wish.id}/memory`;
+  await page.route(conversionUrl, intercept);
   try {
     const started = page.waitForRequest(
-      (request) => request.url() === `${api}/memories` && request.method() === 'POST',
+      (request) => request.url() === conversionUrl && request.method() === 'POST',
     );
     await convert.click();
     await started;
@@ -158,7 +160,7 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
       fullPage: true,
     });
     const failed = page.waitForResponse(
-      (response) => response.url() === `${api}/memories` && response.request().method() === 'POST',
+      (response) => response.url() === conversionUrl && response.request().method() === 'POST',
     );
     gate.resolve();
     expect((await failed).status()).toBe(503);
@@ -172,12 +174,14 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
       (await beforeRetry.json()).filter((item: { title: string }) => item.title === title),
     ).toHaveLength(0);
     const saved = page.waitForResponse(
-      (response) => response.url() === `${api}/memories` && response.request().method() === 'POST',
+      (response) => response.url() === conversionUrl && response.request().method() === 'POST',
     );
     await convert.click();
     const response = await saved;
     expect(response.ok(), await response.text()).toBeTruthy();
     expect(attempts).toBe(2);
+    const createdMemory = await response.json();
+    expect(createdMemory.sourceWishId).toBe(wish.id);
     await expect(page.locator('.title')).toHaveText('回忆相册');
     await expect(page.locator('.card').filter({ hasText: title })).toHaveCount(1);
     await page.reload();
@@ -187,6 +191,28 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
     expect(
       (await memories.json()).filter((item: { title: string }) => item.title === title),
     ).toHaveLength(1);
+    const wishList = await request.get(`${api}/wishes`, { headers: world.headers });
+    expect(wishList.ok(), await wishList.text()).toBeTruthy();
+    expect(
+      (await wishList.json()).find((item: { id: string }) => item.id === wish.id).memoryId,
+    ).toBe(createdMemory.id);
+    const duplicate = await request.post(conversionUrl, { headers: world.headers });
+    expect(duplicate.ok(), await duplicate.text()).toBeTruthy();
+    expect((await duplicate.json()).id).toBe(createdMemory.id);
+    await visit(page, 'wishes', '一起做');
+    const convertedWish = page.locator('.card').filter({ hasText: title });
+    await expect(
+      convertedWish.locator('uni-button').filter({ hasText: '已收藏为回忆' }),
+    ).toHaveClass(/is-disabled/);
+    await page.reload();
+    await expect(page.locator('.loading')).toHaveCount(0);
+    await expect(
+      page
+        .locator('.card')
+        .filter({ hasText: title })
+        .locator('uni-button')
+        .filter({ hasText: '已收藏为回忆' }),
+    ).toHaveClass(/is-disabled/);
     await assertHealthy(page, world.errors);
     await page.screenshot({
       path: test.info().outputPath('wish-conversion-saved.png'),
@@ -195,6 +221,6 @@ test('uni H5 wish conversion stays busy, rejects duplicate taps and retries one 
   } finally {
     gate.resolve();
     await Promise.allSettled(tasks);
-    await page.unroute(`${api}/memories`, intercept);
+    await page.unroute(conversionUrl, intercept);
   }
 });

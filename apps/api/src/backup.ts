@@ -308,6 +308,8 @@ export function makeBackupController({ db, assets, route, mutex }: BackupContext
           entryIds = new Set<string>(),
           assetIds = new Set<string>(),
           filenames = new Set<string>();
+        const entryKinds = new Map<string, string>();
+        const conversionWishIds = new Set<string>();
         const timestamp = z.string().datetime();
         for (const asset of data.assets) {
           z.object({
@@ -348,7 +350,14 @@ export function makeBackupController({ db, assets, route, mutex }: BackupContext
           )
             throw new Error();
           const schema = schemas[row.kind as keyof typeof schemas];
-          const payload: Record<string, any> = schema.parse(JSON.parse(row.data));
+          const rawPayload = JSON.parse(row.data);
+          const payload: Record<string, any> = schema.parse(rawPayload);
+          if (Object.hasOwn(rawPayload, 'sourceWishId')) {
+            if (row.kind !== 'memories') throw new Error();
+            const sourceWishId = z.string().min(1).max(100).parse(rawPayload.sourceWishId);
+            if (conversionWishIds.has(sourceWishId)) throw new Error();
+            conversionWishIds.add(sourceWishId);
+          }
           const refs = [...(payload.assetIds || []), payload.assetId, payload.avatarId].filter(
             Boolean,
           );
@@ -373,7 +382,24 @@ export function makeBackupController({ db, assets, route, mutex }: BackupContext
             )
               throw new Error();
           }
+          // Snapshot equality has already been checked. Persist the same parsed values we
+          // validated so SQLite cannot read an earlier duplicate key; keep legacy metadata.
+          row.data = JSON.stringify(rawPayload);
           entryIds.add(row.id);
+          entryKinds.set(row.id, row.kind);
+        }
+        for (const sourceWishId of conversionWishIds) {
+          const sourceKind = entryKinds.get(sourceWishId);
+          if (sourceKind && sourceKind !== 'wishes') throw new Error();
+          if (!sourceKind) {
+            // Missing source wishes are valid tombstones: deleting a wish leaves its memory.
+            // A still-existing wish in another space is never a valid conversion source.
+            const foreignWish = await db.entry.findFirst({
+              where: { id: sourceWishId, spaceId: { not: req.user.spaceId } },
+              select: { id: true },
+            });
+            if (foreignWish) throw new Error();
+          }
         }
       } catch (error: any) {
         if (error.getStatus) throw error;

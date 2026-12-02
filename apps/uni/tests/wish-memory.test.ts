@@ -203,16 +203,9 @@ test('a delayed mini-program wish conversion shows progress and a double tap wri
     for (const write of s.writes) write.resolve({ id: 'memory-saved' });
     await Promise.all([first, repeated]);
   }
-  assert.equal(s.writes[0].path, '/memories');
+  assert.equal(s.writes[0].path, `/wishes/${s.wish.id}/memory`);
   assert.equal(s.writes[0].method, 'POST');
-  assert.deepEqual(s.writes[0].body, {
-    title: s.wish.title,
-    content: s.wish.description,
-    date: domain.today(),
-    tags: ['愿望完成'],
-    assetIds: [],
-    kind: 'couple',
-  });
+  assert.equal(s.writes[0].body, undefined);
   assert.deepEqual(s.notices, ['已经放入回忆相册']);
   assert.deepEqual(s.navigations, ['/pages/memories/index']);
   assert.equal(s.action().props.loading, false);
@@ -259,6 +252,14 @@ test('a successful mini-program wish conversion disables the action and blocks a
   const repeated = s.action().props.onClick();
   await repeated;
   assert.equal(s.writes.length, 1, 'A converted wish must not create a duplicate memory');
+});
+
+test('a wish converted before page reload stays marked from its server record', () => {
+  const s = setup();
+  s.items.value[0].memoryId = 'memory-persisted';
+
+  assert.equal(s.action().props.disabled, true);
+  assert.equal(textOf(s.action()), '已收藏为回忆');
 });
 
 test('a first wishes read failure does not render an empty-state action', () => {

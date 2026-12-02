@@ -114,7 +114,6 @@ const hasFilter = computed(() => !!query.value.trim() || tab.value !== 'all');
 const dialog = ref(false);
 const editing = ref<any>(null);
 const convertingId = ref('');
-const convertedWishIds = ref<Set<string>>(new Set());
 const assets = ref<Asset[]>([]);
 const uploaded = ref(false);
 const editorBusy = computed(() => uploaded.value || saving.value);
@@ -282,18 +281,11 @@ function canDelete(item) {
   return props.kind !== 'letters' || item.authorId === session.user.id;
 }
 async function convertToMemory(item) {
-  if (convertingId.value || convertedWishIds.value.has(item.id)) return;
+  if (convertingId.value || item.memoryId) return;
   convertingId.value = item.id;
   try {
-    await api.post('/memories', {
-      title: item.title,
-      content: item.description || '',
-      date: today(),
-      assetIds: [],
-      tags: ['愿望实现'],
-      kind: 'couple',
-    });
-    convertedWishIds.value = new Set([...convertedWishIds.value, item.id]);
+    const memory = await api.post(`/wishes/${item.id}/memory`);
+    item.memoryId = memory.id;
     ElMessage.success('已把完成的愿望收藏为回忆');
   } catch (e) {
     ElMessage.error(e.message);
@@ -431,9 +423,9 @@ async function convertToMemory(item) {
             text
             size="small"
             :loading="convertingId === item.id"
-            :disabled="!!convertingId || convertedWishIds.has(item.id)"
+            :disabled="!!convertingId || !!item.memoryId"
             @click="convertToMemory(item)"
-            >{{ convertedWishIds.has(item.id) ? '已收藏为回忆' : '收藏为回忆' }}</el-button
+            >{{ item.memoryId ? '已收藏为回忆' : '收藏为回忆' }}</el-button
           ><span v-else class="muted">{{
             item.targetDate ? '目标：' + item.targetDate : '还没有设定日期'
           }}</span
