@@ -6,9 +6,14 @@
 
 ## 最新结果
 
-- 12 月 3 日官方微信模拟器复验未通过：最新 API 与微信构建在游客项目中仍停在只读 App 就绪探测，业务检查为 0 项；未重复启动验收或修改业务代码来掩盖超时。初次自动清理超时，稍后仅重试关闭本次项目成功，9431 已释放；删除已核对临时目录的动作被自动审批拒绝，因此项目目录保留，不能记录为完整清理成功。原失败报告与后续清理结果分别保存。
+- 12 月 3 日官方微信模拟器完整验收通过：官方工具 1.06.2310080、基础库请求/工具选择/实际运行版本均为 3.2.5，最终隔离流程 10/10，全部 14 个页面渲染、日历来源跳转、原生照片传输与 ZIP 恢复通过，无运行时异常或清理错误。最终结果为 `wechat-verify-1796267667333-243838f63c43/result.json`；本次脚本回归 33/33、脚本 TypeScript 检查通过。相机相册权限、真实文件选择/分享及真机仍需独立验收；凌晨失败与未清理旧目录另保留为历史证据。
 - 12 月 3 日 Docker 当前版本验收：补齐 Compose 的时区与认证/普通请求限流配置传递；默认值和自定义值解析通过，容器实测读取 `UTC/31/701/45000`。最新镜像、两条迁移、健康、普通用户运行、首次建号、愿望收藏、照片处理、重启持久化和完整 ZIP 恢复共 8 项通过。最终镜像中三个关键 API 源码与宿主哈希一致，所有隔离资源已清理；此次结果取代此前“Prisma 7 迁移后 Docker 未复验”的限制。
 - 12 月 3 日愿望收藏回忆持久化复验：最终 `npm test` 468/468（shared 31、API 77、Web 114、uni 223、脚本 23）、根类型检查及 API/Web/H5/微信小程序构建均通过。Web 浏览器 24/24、uni H5 浏览器 19/19 通过。收藏关联由服务端保存，刷新、失败重试与并发请求均复用同一条回忆；旧 ZIP 兼容、来源校验和重复 JSON 字段的恢复保护也已验证。README 新增真实隔离数据的手机截图。微信官方模拟器、真机和 Docker 运行结果以各自带日期记录为准。
+
+### 历史结果摘要 — 2026-11-17 至 21
+
+以下结果按当轮代码和运行环境保留；当前微信模拟器及 Docker 结果见本节顶部和下方 12 月 3 日专节。
+
 - 11 月 21 日跨端日期与小程序搜索体验复验：Web 和微信小程序的愿望目标日期均使用服务端业务日期，六个小程序搜索框均带有对应的可读标签；愿望筛选清除后恢复全部记录。`npm test` 456/456、根类型检查、API/Web/H5/微信小程序构建均通过；隔离 Web 浏览器流程 24/24 通过。微信开发者工具和真机运行仍按下方验证边界单独验收。
 - 11 月 21 日小程序愿望、回忆与菜单筛选空状态：无匹配时区分首次空清单与筛选无结果，并提供清除搜索、分类、状态或收藏条件的操作；搜索统一去除首尾空白并忽略英文字母大小写。专项真实 SFC 回归 6/6、uni 类型检查和 `git diff --check` 通过。
 - 11 月 21 日孕期手记功能验收：Web 与微信小程序 H5 页面均支持按日期、类型、文字和多图记录，支持搜索、编辑、删除、照片预览，以及同一双人空间成员之间的共享读写；按类型筛选无结果时会提示并可一键清除筛选。API 校验附件归属并保持空间隔离，不计算孕周、不提供医疗建议，也不把手记混入共享日历。完整 `npm test` 436/436 通过（shared 31、API 67、Web 108、uni 207、脚本 23），根 `npm run typecheck` 通过；API、Web、uni H5 和微信小程序生产构建通过；Web E2E 24/24、uni H5 E2E 18/18 通过。Web 多图上传、刷新后保留和第二张图片预览已由浏览器流程覆盖；小程序 H5 已覆盖创建、编辑、刷新、删除和 320px/390px/桌面布局。README 三张孕期手记截图已更新，其中小程序图为 H5 联调预览。微信验收脚本现与构建页面清单核对全部 14 个页面，并在巡检时验证孕期手记内容；本轮未实际启动开发者工具或真机验收，因此不把脚本能力记作原生运行通过。
@@ -66,11 +71,23 @@ Compose 此前遗漏 `TZ`、`AUTH_RATE_LIMIT`、`GENERAL_RATE_LIMIT` 和 `RATE_L
 
 验收真实执行首次建号、生产 Web 读取、愿望重复收藏、图片上传与 WebP 下载、重启后原会话和数据读取，删除测试记录与图片后通过 ZIP 恢复并再次登录。结束后该项目容器、命名卷、网络与镜像均已清理。本机 Node 服务仍运行原空间；375px 和 1440px 的生产登录页无脚本错误或横向溢出，两张截图已查看，结果记录为 `test-results/local-production-browser-20261203.json`。
 
-## 微信官方工具本轮边界 — 2026-12-03
+## 微信官方模拟器完整验收 — 2026-12-03
 
-本次仅运行一次 `npm run test:wechat -- --media`，使用既有官方工具、本地服务端口 18469 和空闲自动化端口 9431。CLI 成功打开随机游客项目，但 `wait for read-only WeChat App readiness` 超时；`checks:[]`、`runtimeExceptions:[]`，没有进入业务或媒体检查。对应 IDE 日志显示登录凭据缺失/过期、基础库信息更新失败，以及验收超时后才完成的 `app.js` 编译；这些信息不能单独证明应用业务错误。
+最终运行 `npm run test:wechat -- --media` 在官方工具 1.06.2310080、320px 游客模拟器中通过全部 10 项检查。`test-results/wechat-verify-1796267667333-243838f63c43/result.json` 为 `ok:true`，`runtimeExceptions` 与 `cleanupErrors` 均为空；命令日志为 `test-results/wechat-official-dec03-visual-final.log`。该轮使用 IDE 端口 36695、独立自动化端口 9431，App 就绪上限 60000 毫秒、整轮上限 240000 毫秒；请求、工具选择及应用实际回读的基础库版本均为 3.2.5。
 
-原始 `test-results/wechat-verify-1796228413456-04f906b6459c/result.json` 保留失败与初次清理超时。后续只对同一临时项目执行一次关闭命令，退出 0，9431 已通过实际绑定验证释放，共享 IDE 保留。临时数据库与上传目录已删除；剩余 `world-wechat-verify-HTEDvt` 项目目录的删除被自动审批拒绝（仅返回 `blocked by policy`），没有改换工具执行删除。同目录 `cleanup-followup.json` 明确记录清理尚未全部完成。当前微信原生运行与真机验收仍未完成，不以历史模拟器成功或本轮 H5 通过代替。
+实际流程覆盖首次建号与认证、心情持久化、愿望新增/编辑、首页愿望预览与跳转、共享日历打开对应日期的愿望并返回全部、账本整数分，以及全部 14 个注册页面无错误提示的渲染巡检；孕期手记使用隔离记录确认内容加载。媒体流程通过真实 `wx.uploadFile` 和 `wx.downloadFile` 上传照片、读取保存后的缩略图、逐字节核对签名图片下载，下载完整 ZIP 并恢复后再次确认照片字节与认证会话保留。文件选择器、分享及恢复确认使用受控替身，没有向真实联系人发送文件，也不把这些替身记作系统授权或真机分享通过。
+
+脚本新增 `WECHAT_LIB_VERSION`，只改临时项目副本，并分别记录请求、工具选择与实际运行版本；版本被替换时停止验收。`WECHAT_READY_TIMEOUT_MS` 默认仍为 30000 毫秒，可在 1000 至 180000 毫秒之间设置，且不能超过整轮上限。此次只将已观测到慢启动的隔离验收设为 60000 毫秒，未改应用业务或全局工具设置。脚本回归 33/33 通过，证据为 `test-results/wechat-final-scripts.log`；脚本 TypeScript 检查通过，日志为 `test-results/wechat-final-typecheck.log`。此前 468/468 是愿望持久化业务版本的完整测试记录，不包含此次新增的脚本用例。
+
+过程中的失败按原结果保留：`wechat-verify-1796266989014-541582ba9283/` 已回读运行版本 3.2.5 并通过前四项，随后因验收脚本跨组件查找“查看来源”失败；`wechat-verify-1796267381301-e906847be940/` 已完成来源跳转，但“查看全部”的 class 定位失败。两处统一改为按原生 `button` 文本定位，随后真实流程验证通过。`wechat-verify-1796267079265-f842a054768f/` 在只读 App 就绪探测超时：对应官方日志显示项目启动约 33 秒后才完成 `app.js` 编译，已超过原 30 秒准备窗口；这轮没有运行版本回读，不记作业务检查通过。
+
+`wechat-verify-1796267465450-3d94f34e37ff/` 先通过全部 10 项，但回忆截图抓在弹层退场过程中。截图步骤补充等待所有 `.wd-popup` 与 `.wd-overlay` 均为 `display:none`，再完整运行得到上述最终 10 项通过结果与 `home.png`、`home-wishes.png`、`memory.png`。最终运行完成自己的临时项目、数据库、附件与端口清理；凌晨另一个项目保留目录的历史限制仍如下记录。
+
+## 历史：微信官方工具凌晨复验 — 2026-12-03
+
+凌晨该轮运行一次 `npm run test:wechat -- --media`，使用既有官方工具、本地服务端口 18469 和空闲自动化端口 9431。CLI 成功打开随机游客项目，但 `wait for read-only WeChat App readiness` 超时；`checks:[]`、`runtimeExceptions:[]`，没有进入业务或媒体检查。对应 IDE 日志显示登录凭据缺失/过期、基础库信息更新失败，以及验收超时后才完成的 `app.js` 编译；这些信息不能单独证明应用业务错误。
+
+原始 `test-results/wechat-verify-1796228413456-04f906b6459c/result.json` 保留失败与初次清理超时。后续只对同一临时项目执行一次关闭命令，退出 0，9431 已通过实际绑定验证释放，共享 IDE 保留。临时数据库与上传目录已删除；剩余 `world-wechat-verify-HTEDvt` 项目目录的删除被自动审批拒绝（仅返回 `blocked by policy`），没有改换工具执行删除。同目录 `cleanup-followup.json` 明确记录清理尚未全部完成。该轮未完成微信运行验收；上午完整验收通过不覆盖这份失败及清理记录，真机边界另见下文。
 
 ## 真实流程证据
 
@@ -90,27 +107,29 @@ Compose 此前遗漏 `TZ`、`AUTH_RATE_LIMIT`、`GENERAL_RATE_LIMIT` 和 `RATE_L
 | 设置与恢复     | 主题、JSON/ZIP、保护副本、当前账号会话保留、缺图/损坏图恢复、无效ZIP不变更数据、统一容量限制                                                 | API备份回归、两套真实ZIP浏览器恢复                                     |
 | 环境清理       | 独立数据库/附件、端口占用拒绝、结束后停止自己启动的进程并删除临时数据                                                                        | `npm run test:e2e:cleanup`                                             |
 | 微信模拟器     | 原生请求、14 页面、心情/愿望/账本、孕期手记内容、原生照片上传下载、ZIP 下载与恢复、恢复后会话                                                | `npm run test:wechat -- --media`                                       |
-| 容器部署       | 真实镜像构建、Compose 健康、非 root 启动、迁移、重启持久化、图片处理和 ZIP 恢复                                                              | Docker 隔离验收，见下方证据                                            |
+| 容器部署       | 真实镜像构建、Compose 健康、非 root 启动、迁移、重启持久化、图片处理和 ZIP 恢复                                                              | Docker 隔离验收，见 12 月 3 日专节                                            |
 
 浏览器测试不会使用真实 `data`、`storage` 或 `.env`。Web 缺图恢复测试只删除该次测试的临时图片，uni 恢复测试只破坏该次测试的临时图片，再通过界面恢复并逐字节核对。上传竞态测试只暂停请求的放行，照片正文仍由浏览器上传到真实 API。
 
-当前证据保存在忽略目录 `test-results/`：首页愿望补齐后的最终完整单测 `home-wishes-unit-final.log`（196/196），uni 单测 `home-wishes-uni.log`，根类型检查 `home-wishes-typecheck-final.log`，验收脚本 `home-wishes-scripts-final.log`，构建 `daily-production-build.log`（shared/API/Web）、`home-wishes-mp-build.log`、`home-wishes-h5-build.log`，浏览器 `daily-web-e2e.log`、`home-wishes-h5-final.log`，最终清理检查为 `home-wishes-cleanup-configured.log`（2/2）。清理复验首次遗漏备用端口配置，尝试绑定默认 5174 时被占用保护拒绝，记录在 `home-wishes-cleanup-final.log`；随后显式使用 `WEB_E2E_BASE=http://127.0.0.1:5184` 通过，未停止或修改原端口所属项目。H5 最终四项在补强“无错误且空状态可见”的断言后再次通过，完整命令输出已保存；`home-wishes-h5-red.log` 与 `home-wishes-layout-red.log` 分别保留首页缺项和标题宽度不足时的预期失败，`home-wishes-h5.png` 为最终运行生成且已实际查看的预览。前轮 `daily-uni-e2e.log` 仍保留其工具截断说明，没有补造缺失内容。Web 浏览器使用上述 5184，API 仍为隔离端口3001。
+### 历史流程证据 — 2026-11-17 至 20
+
+当轮证据保存在忽略目录 `test-results/`：首页愿望补齐后的最终完整单测 `home-wishes-unit-final.log`（196/196），uni 单测 `home-wishes-uni.log`，根类型检查 `home-wishes-typecheck-final.log`，验收脚本 `home-wishes-scripts-final.log`，构建 `daily-production-build.log`（shared/API/Web）、`home-wishes-mp-build.log`、`home-wishes-h5-build.log`，浏览器 `daily-web-e2e.log`、`home-wishes-h5-final.log`，最终清理检查为 `home-wishes-cleanup-configured.log`（2/2）。清理复验首次遗漏备用端口配置，尝试绑定默认 5174 时被占用保护拒绝，记录在 `home-wishes-cleanup-final.log`；随后显式使用 `WEB_E2E_BASE=http://127.0.0.1:5184` 通过，未停止或修改原端口所属项目。H5 最终四项在补强“无错误且空状态可见”的断言后再次通过，完整命令输出已保存；`home-wishes-h5-red.log` 与 `home-wishes-layout-red.log` 分别保留首页缺项和标题宽度不足时的预期失败，`home-wishes-h5.png` 为最终运行生成且已实际查看的预览。前轮 `daily-uni-e2e.log` 仍保留其工具截断说明，没有补造缺失内容。Web 浏览器使用上述 5184，API 仍为隔离端口3001。
 
 11 月 17 日的 Docker 证据为 `docker-current-build.log`、`docker-verification.log`、`compose-verification.log`；桌面与手机截图为 `docker-first-run-1440.png`、`docker-first-run-375.png`，已实际查看。11 月 19 日重新构建后的本机登录页截图为 `daily-local-1440.png`、`daily-local-375.png`，均已实际查看；`daily-local-production.json` 确认无水平溢出和页面脚本错误，健康与已有空间状态再次通过只读检查。镜像构建使用当次命令的代理环境，没有修改全局 Docker 配置；随机发布端口重启后变化时，检查脚本跟随实际绑定。
 
-微信模拟器本轮证据为 `wechat-flows.log`、`wechat-media-final.log`、`wechat-home.png`、`wechat-memory.png`，相册截图已实际查看。基础库 3.2.3 的 `getImageInfo` 对下载的 WebP 报格式错误，但 `<image>` 实际显示正常，且下载字节与服务端一致；这项工具限制未被记为真机图片解码通过。字体回归与类型日志为 `offline-icons-uni-tests.log`、`offline-icons-typecheck.log`。以上文件均在忽略的 `test-results/` 中。
+11 月 19 日微信模拟器当轮证据为 `wechat-flows.log`、`wechat-media-final.log`、`wechat-home.png`、`wechat-memory.png`，相册截图已实际查看。基础库 3.2.3 的 `getImageInfo` 对下载的 WebP 报格式错误，但 `<image>` 实际显示正常，且下载字节与服务端一致；这项工具限制未被记为真机图片解码通过。字体回归与类型日志为 `offline-icons-uni-tests.log`、`offline-icons-typecheck.log`。以上文件均在忽略的 `test-results/` 中。
 
-可重复验收命令 `npm run test:wechat -- --media` 已实际通过全部 8 项综合检查。完整结果与截图在 `wechat-verify-1795089955438-3f6d83424d02/`，命令日志为 `wechat-repeatable-final.log`；`result.json` 确认 `ok: true`、无运行时异常、无清理错误，本次端口与临时项目/数据库均已释放。命令先校验独立项目身份，只对临时副本追加随机标记，包含端口拒绝、就绪探测、超时、中断、清理与失败报告回归。安装和运行说明见 [微信模拟器验收](WECHAT-VERIFICATION.md)。
+当时的可重复验收命令 `npm run test:wechat -- --media` 实际通过全部 8 项综合检查。完整结果与截图在 `wechat-verify-1795089955438-3f6d83424d02/`，命令日志为 `wechat-repeatable-final.log`；`result.json` 确认 `ok: true`、无运行时异常、无清理错误，本次端口与临时项目/数据库均已释放。命令先校验独立项目身份，只对临时副本追加随机标记，包含端口拒绝、就绪探测、超时、中断、清理与失败报告回归。安装和运行说明见 [微信模拟器验收](WECHAT-VERIFICATION.md)。
 
 随后在相同自动化端口再次运行 `npm run test:wechat`，6 项核心检查再次通过，证明前一轮释放后可直接重用端口。第二轮日志为 `wechat-repeatable-second.log`，结果位于 `wechat-verify-1795090241388-5c8dbdad6b43/`，无运行时或清理错误。
 
 11 月 19 日上述日常使用修复与最终构建后，在同一空闲端口 9438 重新运行完整 `--media`，8 项再次通过。该轮日志为 `daily-wechat.log`，结果目录为 `wechat-verify-1795094294017-9e96b1a8c9db/`，`result.json` 确认 `ok: true`、`runtimeExceptions: []`、`cleanupErrors: []`。验收脚本等待首页保存刷新完成后截图，路由巡检也等待加载结束后检查错误，避免把加载画面当作最终页面；该轮首页截图已实际查看，照片页截图及下载字节检查通过。此轮自动化端口与临时项目/数据库已释放。
 
-首页愿望补齐后的微信复验尚未通过。五次候选版本运行均在只读 App 就绪探测超时，`checks: []`，没有进入新增愿望预览验收；最后一次使用全新空闲端口 9441，仍在相同步骤失败。日志为 `home-wishes-wechat.log`、`home-wishes-wechat-retry.log`、`home-wishes-wechat-diagnostic.log`、`home-wishes-wechat-visible.log`、`home-wishes-wechat-fresh-port.log`。最新结果为 `wechat-verify-1795097431226-d0befa414e23/`。本轮只完成 H5 预览的视觉复核，没有生成可供验收的微信 `home-wishes.png`。
+11 月 19 日首页愿望补齐后的微信复验当时尚未通过。五次候选版本运行均在只读 App 就绪探测超时，`checks: []`，没有进入新增愿望预览验收；最后一次使用全新空闲端口 9441，仍在相同步骤失败。日志为 `home-wishes-wechat.log`、`home-wishes-wechat-retry.log`、`home-wishes-wechat-diagnostic.log`、`home-wishes-wechat-visible.log`、`home-wishes-wechat-fresh-port.log`。当轮最后结果为 `wechat-verify-1795097431226-d0befa414e23/`。本轮只完成 H5 预览的视觉复核，没有生成可供验收的微信 `home-wishes.png`。
 
 为区分首页改动与当前工具环境，另以 `efe03ea` 的首页源码构建独立旧版对照；其 `app.js` 与公共 `vendor.js` 和候选版字节相同，旧首页也在同一就绪步骤超时。对照构建与运行日志为 `home-wishes-wechat-baseline-build.log`、`home-wishes-wechat-head-baseline.log`，结果为 `wechat-verify-1795097357192-ed887ae189ac/`。官方 IDE 专属日志显示首页及应用代码编译成功，实际观察到新旧版本均停在空白初始首页；临时方法级诊断未收到 `systemInfo` 或 `currentPage` 返回。现有证据不能将原因归于新增愿望组件，也不足以确定工具内部根因，因此没有修改业务逻辑或扩大超时。
 
-上述六次候选/对照结果的 `cleanupErrors` 均为空，各自临时项目、数据库及自动化端口均已释放，共享 IDE 与旧项目保留。早期异常监听已移到自动化连接后、就绪探测前；工具没有返回异常事件不等于已经排除所有启动异常。新增模拟器流程预期为核心 7 项、完整 9 项，目前仍待重新实际跑通；前轮 8 项成功记录仅适用于首页补齐前的版本。
+上述六次候选/对照结果的 `cleanupErrors` 均为空，各自临时项目、数据库及自动化端口均已释放，共享 IDE 与旧项目保留。早期异常监听已移到自动化连接后、就绪探测前；工具没有返回异常事件不等于已经排除所有启动异常。当时新增模拟器流程预期为核心 7 项、完整 9 项，仍待重新实际跑通；前轮 8 项成功记录仅适用于首页补齐前的版本。
 
 宝宝档案修复期间，另建立仅含原生 `App({})`、单个 `Page({})` 和简单 WXML 的抛弃式最小项目，不包含 Vue、Wot 或业务代码，沿用同一隔离就绪与清理流程。在新空闲端口 9444 也于 App 就绪探测超时；`checks: []`、`runtimeExceptions: []`、`cleanupErrors: []`。结果为 `wechat-verify-1795098533008-34c98033ce9e/`，日志 `baby-wechat-minimal.log`；临时项目、数据库和端口已释放。该对照证明相同的 App 就绪超时可在无业务依赖的项目中复现，仍不能据此断言具体 IDE 内部根因，也不代表最新宝宝页面通过微信验收。
 
@@ -156,7 +175,7 @@ Compose 此前遗漏 `TZ`、`AUTH_RATE_LIMIT`、`GENERAL_RATE_LIMIT` 和 `RATE_L
 
 证据位于忽略目录 `test-results/`：愿望红/绿 `wish-memory-{web,uni}-{red,green}.log`、真实浏览器 `wish-memory-web-e2e-focused.log` / `wish-memory-h5-focused.log`；点单红/绿 `order-history-{web,uni}-{red,green}.log`、Web 全套 `current-web-e2e-full.log`。H5 预期失败为 `write-races-h5-modal-red.log`，首次实际层级为 `h5-menu-delete-layers-red.json`，定向通过为 `write-races-h5-focused-green.log`，完整业务通过但收尾失败为 `write-races-h5-final-full.log`。稳定截图和层级为 `h5-menu-delete-confirmation-final.png` / `h5-menu-delete-layers-final.json`，完整轨迹为 `h5-write-races-final/`。构建与编译分支验证见 `write-races-mp-final-build.log`、`write-races-h5-final-build.log`、`write-races-overlay-build-check.log`。
 
-本机 3003 的健康、已有空间状态及入口 HTML/四个入口资源匹配通过只读检查，见 `write-races-production-readonly.log`。本轮未重置或写入正式日常数据，未使用其他项目的 5174。最新微信运行和真机验收仍未通过，不沿用首页补齐前的成功记录。
+本机 3003 的健康、已有空间状态及入口 HTML/四个入口资源匹配通过只读检查，见 `write-races-production-readonly.log`。本轮未重置或写入正式日常数据，未使用其他项目的 5174。该轮没有取得新增页面的微信运行或真机验收结果，未沿用首页补齐前的成功记录。
 
 ## 浏览器测试收尾复验 — 2026-11-20
 
@@ -226,7 +245,7 @@ API 全套测试 47/47 通过，包含六项备份恢复集成回归；根 `npm 
 
 ## 验证边界
 
-首页愿望补齐前的微信版本完成过上述游客模拟器中的真实接口与文件传输验收；最新愿望预览、宝宝档案和首次建号验证码改动仍未完成微信模拟器运行验收。H5 和模拟器均不能代替微信真机。真实 AppID、合法 HTTPS 请求/上传/下载域名、相机相册权限、真机图片预览、真实文件选择/分享和真机 ZIP 恢复仍未验收。正式源码保留域名校验；仅临时验证副本关闭该校验以连接隔离本机 API。Docker 镜像与 Compose 的实际验收仍为上述 11 月 17 日基线。
+当前版本于 12 月 3 日完成官方游客模拟器 10 项完整验收，涵盖首次建号验证码、首页愿望预览、日历来源跳转、全部 14 页与原生媒体传输及 ZIP 恢复；这不代表每个业务模块的所有交互都已在微信环境逐项覆盖，宝宝档案编辑与成长曲线交互仍以已记录的 Web/H5 流程和单元测试为证。H5 和模拟器均不能代替微信真机。真实 AppID、合法 HTTPS 请求/上传/下载域名、相机相册权限、真机图片预览、真实文件选择/分享和真机 ZIP 恢复仍未验收。正式源码保留域名校验；仅临时验证副本关闭该校验以连接隔离本机 API。Docker 镜像与 Compose 已于 12 月 3 日使用当前版本完成 8 项隔离验收，取代 11 月 17 日基线。
 
 本轮保留本机已有空间及日常数据，生产检查只读取健康状态、账号初始化状态和登录页面；新增账号、记录、图片及恢复操作都在隔离测试存储中执行。全新空数据库默认进入首次创建页，已有空间进入登录页。未开启外网发布，未提交私密配置、数据库或图片。
 

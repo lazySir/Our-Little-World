@@ -7,6 +7,42 @@ export interface VerificationOptions {
   automationPort: number;
   idePort: number;
   timeoutMs: number;
+  readinessTimeoutMs: number;
+  libVersion?: string;
+}
+
+export interface VerificationSdkVersions {
+  requested?: string;
+  /** The IDE's selected version; this does not establish that the App is ready. */
+  selected?: string;
+  /** Only set after the App responds to systemInfo(). */
+  runtime?: string;
+}
+
+function parseLibVersion(value: string | undefined): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (
+    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value) ||
+    !value.split('.').every((part) => Number.isSafeInteger(Number(part)))
+  )
+    throw new Error('WECHAT_LIB_VERSION must be an explicit numeric version such as 3.2.5');
+  return value;
+}
+
+export function assertRequestedSdkVersion(
+  requested: string | undefined,
+  actual: unknown,
+  source: 'tool' | 'runtime' = 'tool',
+): asserts actual is string {
+  if (typeof actual !== 'string' || !actual.trim())
+    throw new Error(
+      `WeChat ${source} SDK version unavailable; cannot verify the requested version`,
+    );
+  if (requested && requested !== actual)
+    throw new Error(
+      `WeChat SDK mismatch: requested ${requested}, ${source === 'tool' ? 'tool selected' : 'runtime reported'} ${actual}; ` +
+        'results cannot count as verification of the requested version',
+    );
 }
 
 export const miniProgramCoreRoutes = {
@@ -75,10 +111,17 @@ export function verificationOptions(environment: NodeJS.ProcessEnv): Verificatio
   const idePort = integer('WECHAT_IDE_PORT', 9432, 1, 65535);
   if (automationPort === idePort)
     throw new Error('WECHAT_AUTO_PORT and WECHAT_IDE_PORT must use different ports');
+  const timeoutMs = integer('WECHAT_TIMEOUT_MS', 240000, 1000, 1800000);
+  const readinessTimeoutMs = Math.min(
+    integer('WECHAT_READY_TIMEOUT_MS', 30000, 1000, 180000),
+    timeoutMs,
+  );
   return {
     automationPort,
     idePort,
-    timeoutMs: integer('WECHAT_TIMEOUT_MS', 240000, 1000, 1800000),
+    timeoutMs,
+    readinessTimeoutMs,
+    libVersion: parseLibVersion(environment.WECHAT_LIB_VERSION),
   };
 }
 
@@ -105,8 +148,10 @@ export async function createVerificationProject(
   source: string,
   destination: string,
   runId: string,
+  libVersion?: string,
 ) {
   if (!/^[a-zA-Z0-9-]+$/.test(runId)) throw new Error('Invalid verification run identifier');
+  const requestedVersion = parseLibVersion(libVersion);
   await cp(source, destination, {
     recursive: true,
     errorOnExist: true,
@@ -123,6 +168,7 @@ export async function createVerificationProject(
   config.appid = 'touristappid';
   config.projectname = `little-world-verify-${runId}`;
   config.setting = { ...config.setting, urlCheck: false };
+  if (requestedVersion) config.libVersion = requestedVersion;
   await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`);
   const marker = `little-world-wechat:${runId}`;
   // Tourist simulators cannot reliably read code-package files with wx.fs.
@@ -148,6 +194,118 @@ export async function assertProjectIdentity(
   }
   if (actual !== expected)
     throw new Error('WeChat project identity mismatch; refusing to change its state');
+}
+
+export interface MeasuredTouchPoint {
+  identifier: number;
+  pageX: number;
+  pageY: number;
+  clientX: number;
+  clientY: number;
+}
+
+export interface MeasuredTouchEvent {
+  touches: MeasuredTouchPoint[];
+  changedTouches: MeasuredTouchPoint[];
+}
+
+export interface MeasuredTouchElement {
+  offset(): Promise<{ top: number | string; left: number | string }>;
+  size(): Promise<{ width: number | string; height: number | string }>;
+  touchstart(options: MeasuredTouchEvent): Promise<void>;
+  touchend(options: MeasuredTouchEvent): Promise<void>;
+}
+
+export interface MeasuredTouchViewport {
+  height: number;
+  scrollTop(): Promise<number | string>;
+  scrollTo(top: number): Promise<unknown>;
+}
+
+/** Older automator tap() implementations use local offsets for deeply nested elements. */
+export async function tapMeasuredElement(
+  element: MeasuredTouchElement,
+  viewport: MeasuredTouchViewport,
+  options: { timeoutMs?: number; intervalMs?: number; signal?: AbortSignal } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 2500;
+  const intervalMs = options.intervalMs ?? 50;
+  if (
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0 ||
+    !Number.isFinite(intervalMs) ||
+    intervalMs < 0
+  )
+    throw new Error('Invalid WeChat measured tap timeout');
+  if (!Number.isFinite(viewport.height) || viewport.height <= 0)
+    throw new Error('Invalid WeChat measured tap layout: viewport height');
+  const deadline = Date.now() + timeoutMs;
+  const bounded = <T,>(operation: () => Promise<T>) => {
+    options.signal?.throwIfAborted();
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('Timed out: WeChat measured tap');
+    return runBounded(operation, {
+      label: 'WeChat measured tap',
+      timeoutMs: remaining,
+      signal: options.signal,
+    });
+  };
+  const numeric = (value: number | string): number =>
+    typeof value === 'string' && !value.trim() ? Number.NaN : Number(value);
+  const readLayout = async () => {
+    const [offset, size, scroll] = await Promise.all([
+      element.offset(),
+      element.size(),
+      viewport.scrollTop(),
+    ]);
+    const layout = {
+      top: numeric(offset.top),
+      left: numeric(offset.left),
+      width: numeric(size.width),
+      height: numeric(size.height),
+      scroll: numeric(scroll),
+    };
+    if (
+      !Object.values(layout).every(Number.isFinite) ||
+      layout.width <= 0 ||
+      layout.height <= 0 ||
+      layout.scroll < 0 ||
+      layout.left + layout.width / 2 <= 0
+    )
+      throw new Error('Invalid WeChat measured tap layout: element bounds or scroll position');
+    return layout;
+  };
+  let previous: Awaited<ReturnType<typeof readLayout>> | undefined;
+  let scrollRequested = false;
+  while (Date.now() < deadline) {
+    const layout = await bounded(readLayout);
+    const pageX = layout.left + layout.width / 2;
+    const pageY = layout.top + layout.height / 2;
+    const clientY = pageY - layout.scroll;
+    const visible = clientY > 0 && clientY < viewport.height;
+    const stable =
+      previous !== undefined &&
+      (Object.keys(layout) as (keyof typeof layout)[]).every(
+        (key) => layout[key] === previous?.[key],
+      );
+    if (visible && stable) {
+      const point = { identifier: 0, pageX, pageY, clientX: pageX, clientY };
+      await bounded(() => element.touchstart({ touches: [point], changedTouches: [point] }));
+      await bounded(() => element.touchend({ touches: [], changedTouches: [point] }));
+      return;
+    }
+    if (!visible && !scrollRequested) {
+      await bounded(() => viewport.scrollTo(Math.max(0, pageY - viewport.height / 2)));
+      scrollRequested = true;
+      previous = undefined;
+    } else {
+      previous = layout;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining > 0)
+      await delay(Math.min(intervalMs, remaining), undefined, { signal: options.signal });
+  }
+  throw new Error('Timed out: WeChat measured tap; target did not become visible and stable');
 }
 
 /** The CLI may report success before its automation listener is accepting connections. */

@@ -14,6 +14,7 @@ import sharp from 'sharp';
 import { projectRoot, stopChild, waitForExit } from './runtime.mts';
 import {
   assertMiniProgramRouteCoverage,
+  assertRequestedSdkVersion,
   assertAutomationPortFree,
   assertProjectIdentity,
   connectAfterLaunch,
@@ -22,17 +23,21 @@ import {
   verificationOptions,
   verificationResult,
   waitForAppReady,
+  tapMeasuredElement,
   miniProgramCoreRoutes,
   miniProgramSmokeRoutes,
 } from './wechat-verification.mts';
+import type { MeasuredTouchEvent, VerificationSdkVersions } from './wechat-verification.mts';
 
 interface Element {
   text(): Promise<string>;
   offset(): Promise<{ top: number; left: number }>;
   size(): Promise<{ width: number; height: number }>;
   attribute(name: string): Promise<string | null>;
+  style(name: string): Promise<string>;
   input(value: string): Promise<void>;
-  tap(): Promise<void>;
+  touchstart(options: MeasuredTouchEvent): Promise<void>;
+  touchend(options: MeasuredTouchEvent): Promise<void>;
 }
 interface Page {
   path: string;
@@ -41,6 +46,7 @@ interface Page {
   $$(selector: string): Promise<Element[]>;
 }
 interface MiniProgram {
+  send(method: 'Tool.getInfo'): Promise<{ SDKVersion: string; version: string }>;
   on(event: 'exception', listener: (error: unknown) => void): void;
   systemInfo(): Promise<{
     platform: string;
@@ -88,6 +94,8 @@ Environment:
                         Default: test-results/wechat-tooling/node_modules/miniprogram-automator
   WECHAT_AUTO_PORT       Unoccupied loopback automation port (default 9431)
   WECHAT_IDE_PORT        IDE HTTP service port (default 9432; configure the same port in the IDE)
+  WECHAT_LIB_VERSION     Optional numeric SDK version, for example 3.2.5; temporary copy only
+  WECHAT_READY_TIMEOUT_MS App readiness limit, 1000..180000 ms (default 30000)
   WECHAT_TIMEOUT_MS      Whole-run limit, 1000..1800000 ms (default 240000)
 
 Uses a temporary project copy, database, uploads and random API port.
@@ -206,6 +214,7 @@ async function main() {
   let stage = 'preparing isolated project';
   let mini: MiniProgram | undefined;
   let page: Page | undefined;
+  let viewportHeight = 0;
   let identified = false;
   let launchAttempted = false;
   let primaryError: unknown;
@@ -217,6 +226,8 @@ async function main() {
   const exceptions: unknown[] = [];
   const checks: string[] = [];
   const cleanupErrors: string[] = [];
+  const sdkVersions: VerificationSdkVersions = { requested: options.libVersion };
+  let ideVersion: string | undefined;
   const interrupt = () =>
     cancellation.abort(new Error(`WeChat verification interrupted at ${stage}`));
   const receiveCancellation = (message: unknown) => {
@@ -291,8 +302,18 @@ async function main() {
       for (const element of await page!.$$(selector))
         if ((await element.text()).trim() === label) return element;
     }, label);
+  const tapElement = (element: Element) =>
+    tapMeasuredElement(
+      element,
+      {
+        height: viewportHeight,
+        scrollTop: () => page!.scrollTop(),
+        scrollTo: (scrollTop) => mini!.callWxMethod('pageScrollTo', { scrollTop, duration: 0 }),
+      },
+      { signal: cancellation.signal },
+    );
   const tap = async (label: string, selector = 'button') =>
-    step(async () => (await control(selector, label)).tap(), `tap ${label}`);
+    step(async () => tapElement(await control(selector, label)), `tap ${label}`);
   const input = async (placeholder: string, value: string) => {
     const element = await until(async () => {
       for (const candidate of await page!.$$('input'))
@@ -319,7 +340,10 @@ async function main() {
 
   try {
     await mkdir(artifacts, { recursive: true });
-    const identity = await step(() => createVerificationProject(build, project, runId), stage);
+    const identity = await step(
+      () => createVerificationProject(build, project, runId, options.libVersion),
+      stage,
+    );
     log('Migrate isolated temporary SQLite database');
     await step(
       () =>
@@ -404,6 +428,13 @@ async function main() {
       31000,
     );
     mini.on('exception', (error) => exceptions.push(error));
+    const toolInfo = await step(() => mini!.send('Tool.getInfo'), 'read selected WeChat SDK');
+    ideVersion = toolInfo.version;
+    sdkVersions.selected = toolInfo.SDKVersion;
+    console.log(`WeChat IDE ${toolInfo.version}; selected SDK ${toolInfo.SDKVersion}`);
+    await step(async () => {
+      assertRequestedSdkVersion(options.libVersion, toolInfo.SDKVersion, 'tool');
+    }, 'verify selected WeChat SDK');
     const ready = await step(
       () =>
         waitForAppReady(
@@ -411,11 +442,19 @@ async function main() {
             const [info, current] = await Promise.all([mini!.systemInfo(), mini!.currentPage()]);
             return info?.platform === 'devtools' && current?.path ? { info, current } : undefined;
           },
-          { timeoutMs: 30000, attemptTimeoutMs: 1000, signal: cancellation.signal },
+          {
+            timeoutMs: options.readinessTimeoutMs,
+            attemptTimeoutMs: 1000,
+            signal: cancellation.signal,
+          },
         ),
       'wait for read-only WeChat App readiness',
-      31000,
+      options.readinessTimeoutMs + 1000,
     );
+    sdkVersions.runtime = ready.info.SDKVersion;
+    await step(async () => {
+      assertRequestedSdkVersion(options.libVersion, ready.info.SDKVersion, 'runtime');
+    }, 'verify running WeChat SDK');
     await step(
       () =>
         assertProjectIdentity(
@@ -429,6 +468,7 @@ async function main() {
     );
     identified = true;
     const info = ready.info;
+    viewportHeight = info.windowHeight;
     assert.equal(info.platform, 'devtools');
     console.log(`WeChat SDK ${info.SDKVersion}; viewport ${info.windowWidth}`);
     await step(() => mini!.callWxMethod('clearStorageSync'), 'clear own simulator storage');
@@ -472,7 +512,7 @@ async function main() {
       '模拟器小熊',
     );
     pass('space creation and authenticated session');
-    await step(async () => (await control('.chip', '☀ 闪闪发光')).tap(), 'select mood');
+    await tap('☀ 闪闪发光', '.chip');
     await tap('保存今天的心情');
     await until(
       async () => (await read('moods')).some((entry) => entry.mood === 'great'),
@@ -531,7 +571,7 @@ async function main() {
       () => mini!.screenshot({ path: path.join(artifacts, 'home-wishes.png') }),
       'capture saved home wish',
     );
-    await step(() => homeWish.tap(), 'open saved wish from home');
+    await step(() => tapElement(homeWish), 'open saved wish from home');
     page = await until(async () => {
       const current = await mini!.currentPage();
       return current?.path === miniProgramCoreRoutes.wishes && current;
@@ -539,13 +579,8 @@ async function main() {
     await has('一起看星星');
     pass('home previews a saved wish and opens its list');
 
-    const calendarDate = await step(
-      () =>
-        mini!.evaluate<string>(
-          'function() { var date = new Date(); return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-15"; }',
-        ),
-      'read simulator calendar month',
-    );
+    const calendarMonth = await read<{ month: string }>('business-date');
+    const calendarDate = `${calendarMonth.month}-15`;
     const json = { 'Content-Type': 'application/json' };
     assert.equal(
       (
@@ -571,8 +606,14 @@ async function main() {
       () => mini!.navigateTo(`/${miniProgramCoreRoutes.calendar}`),
       'open calendar source',
     );
+    const calendarDay = await until(async () => {
+      for (const day of await page!.$$('.calendar-day')) {
+        if ((await day.attribute('aria-label'))?.startsWith(`${calendarDate}，`)) return day;
+      }
+    }, 'calendar target day');
+    await step(() => tapElement(calendarDay), 'select calendar target day');
     await has('一起看星星');
-    const origin = await control('.calendar-source-action', '查看来源');
+    const origin = await control('button', '查看来源');
     const originPosition = await step(() => origin.offset(), 'read calendar source position');
     await step(
       () =>
@@ -582,7 +623,7 @@ async function main() {
         }),
       'show calendar source action',
     );
-    await step(() => origin.tap(), 'open calendar wish source');
+    await step(() => tapElement(origin), 'open calendar wish source');
     page = await until(async () => {
       const current = await mini!.currentPage();
       return current?.path === miniProgramCoreRoutes.wishes && current;
@@ -590,7 +631,7 @@ async function main() {
     await has('来自共享日历');
     await has('一起看星星');
     assert.ok(!(await textOfPage()).includes('日历以外的愿望'));
-    await tap('查看全部', '.calendar-source-clear');
+    await tap('查看全部');
     await has('日历以外的愿望');
     assert.ok(!(await textOfPage()).includes('来自共享日历'));
     pass('calendar opens the dated wish in its native tab');
@@ -654,7 +695,7 @@ async function main() {
       await tap('＋ 写一篇');
       await input('例如：第一次一起看海', '微信模拟器相册验收');
       await step(
-        async () => (await until(() => page!.$('.upload-tile'), 'photo picker')).tap(),
+        async () => tapElement(await until(() => page!.$('.upload-tile'), 'photo picker')),
         'choose fixture photo',
       );
       const asset = await until(
@@ -684,6 +725,14 @@ async function main() {
       assert.equal(downloaded.status, 200, downloaded.error);
       temporaryWxFiles.add(downloaded.path);
       assert.deepEqual(Buffer.from(downloaded.bytes, 'base64'), photoBytes);
+      await until(async () => {
+        for (const selector of ['.wd-popup', '.wd-overlay']) {
+          for (const layer of await page!.$$(selector)) {
+            if ((await layer.style('display')) !== 'none') return false;
+          }
+        }
+        return true;
+      }, 'memory editor and backdrop fully closed');
       await step(
         () => mini!.screenshot({ path: path.join(artifacts, 'memory.png') }),
         'capture memory photo',
@@ -869,6 +918,9 @@ async function main() {
           runtimeExceptions: exceptions.map(redact),
           automationPort: options.automationPort,
           idePort: options.idePort,
+          readinessTimeoutMs: options.readinessTimeoutMs,
+          sdkVersions,
+          ideVersion,
         },
         null,
         2,

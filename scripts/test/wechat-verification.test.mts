@@ -7,10 +7,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import * as wechatVerification from '../wechat-verification.mts';
+import type { MeasuredTouchEvent } from '../wechat-verification.mts';
 import {
   assertMiniProgramRouteCoverage,
   assertAutomationPortFree,
   assertProjectIdentity,
+  assertRequestedSdkVersion,
   connectAfterLaunch,
   createVerificationProject,
   runBounded,
@@ -36,6 +39,78 @@ test('WeChat acceptance validates ports and a bounded run before opening the IDE
   }
   assert.throws(() => verificationOptions({ WECHAT_AUTO_PORT: '9432' }), /different/);
   assert.throws(() => verificationOptions({ WECHAT_TIMEOUT_MS: 'Infinity' }), /WECHAT_TIMEOUT_MS/);
+});
+
+test('App readiness timeout accepts a bounded explicit wait while preserving the default', () => {
+  assert.equal(verificationOptions({}).readinessTimeoutMs, 30000);
+  for (const value of ['1000', '60000', '180000']) {
+    assert.equal(
+      verificationOptions({ WECHAT_READY_TIMEOUT_MS: value }).readinessTimeoutMs,
+      Number(value),
+    );
+  }
+  for (const value of ['0', '999', '-1', '180001', '60000.5', 'Infinity', 'abc', ' 60000 ']) {
+    assert.throws(
+      () => verificationOptions({ WECHAT_READY_TIMEOUT_MS: value }),
+      /WECHAT_READY_TIMEOUT_MS/,
+    );
+  }
+});
+
+test('the whole-run timeout caps both default and explicit App readiness waits', () => {
+  assert.equal(verificationOptions({ WECHAT_TIMEOUT_MS: '1000' }).readinessTimeoutMs, 1000);
+  const capped = verificationOptions({
+    WECHAT_TIMEOUT_MS: '2000',
+    WECHAT_READY_TIMEOUT_MS: '60000',
+  });
+  assert.equal(capped.timeoutMs, 2000);
+  assert.equal(capped.readinessTimeoutMs, 2000);
+  assert.equal(
+    verificationOptions({ WECHAT_TIMEOUT_MS: '240000', WECHAT_READY_TIMEOUT_MS: '60000' })
+      .readinessTimeoutMs,
+    60000,
+  );
+});
+
+test('an optional WeChat SDK version is explicit and rejects aliases or malformed values', () => {
+  assert.equal(verificationOptions({}).libVersion, undefined);
+  assert.equal(verificationOptions({ WECHAT_LIB_VERSION: '' }).libVersion, undefined);
+  for (const version of ['0.0.0', '3.2.5', '10.20.30']) {
+    assert.equal(verificationOptions({ WECHAT_LIB_VERSION: version }).libVersion, version);
+  }
+  for (const version of [
+    ' ',
+    ' 3.2.5',
+    '3.2.5 ',
+    'latest',
+    'dev',
+    '../3.2.5',
+    '3.2',
+    '3.2.5-beta',
+    '03.2.5',
+    '3.2.9007199254740992',
+  ]) {
+    assert.throws(() => verificationOptions({ WECHAT_LIB_VERSION: version }), /WECHAT_LIB_VERSION/);
+  }
+});
+
+test('a silently substituted WeChat SDK is rejected before its results can count for the requested version', () => {
+  assertRequestedSdkVersion('3.2.5', '3.2.5');
+  assertRequestedSdkVersion(undefined, '3.18.0');
+  assert.throws(
+    () => assertRequestedSdkVersion('3.2.5', '3.18.0'),
+    /requested 3\.2\.5.*tool selected 3\.18\.0.*cannot count/i,
+  );
+  assert.throws(
+    () => assertRequestedSdkVersion('3.2.5', '3.18.0', 'runtime'),
+    /requested 3\.2\.5.*runtime reported 3\.18\.0.*cannot count/i,
+  );
+  for (const unknownVersion of [undefined, null, '', ' ', {}, 325]) {
+    assert.throws(
+      () => assertRequestedSdkVersion('3.2.5', unknownVersion),
+      /SDK version unavailable/,
+    );
+  }
 });
 
 test('native WeChat route sweep covers every page outside the authenticated core flow', async () => {
@@ -86,6 +161,7 @@ test('verification copies get their own identity and development settings while 
     const original = JSON.stringify({
       appid: 'real-app-id',
       projectname: 'Actual app',
+      libVersion: '3.18.0',
       setting: { urlCheck: true, es6: true },
     });
     await writeFile(path.join(source, 'project.config.json'), original);
@@ -103,6 +179,7 @@ test('verification copies get their own identity and development settings while 
     assert.equal(copy.setting.urlCheck, false);
     assert.equal(copy.setting.es6, true);
     assert.equal(copy.projectname, 'little-world-verify-test-run-123');
+    assert.equal(copy.libVersion, '3.18.0');
     assert.equal(await readFile(path.join(source, 'app.js'), 'utf8'), originalApp);
     const app: { __worldVerificationMarker?: string } = {};
     const context = vm.createContext({ getApp: () => app });
@@ -110,6 +187,21 @@ test('verification copies get their own identity and development settings while 
     assert.equal(app.__worldVerificationMarker, identity.marker);
     assert.equal(context.appLoaded, true);
     await assert.rejects(readFile(path.join(destination, 'project.private.config.json')), /ENOENT/);
+    const versionedDestination = path.join(root, 'versioned-project');
+    await createVerificationProject(source, versionedDestination, 'test-run-325', '3.2.5');
+    const versionedCopy = JSON.parse(
+      await readFile(path.join(versionedDestination, 'project.config.json'), 'utf8'),
+    );
+    assert.equal(versionedCopy.libVersion, '3.2.5');
+    assert.equal(await readFile(path.join(source, 'project.config.json'), 'utf8'), original);
+    assert.equal(
+      await readFile(path.join(source, 'project.private.config.json'), 'utf8'),
+      '{"projectname":"Old private config"}',
+    );
+    await assert.rejects(
+      readFile(path.join(versionedDestination, 'project.private.config.json')),
+      /ENOENT/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -286,6 +378,180 @@ test('App readiness has a whole-probe deadline and respects interruption', async
   });
   interrupted.abort(new Error('Stopped during readiness'));
   await assert.rejects(waiting, /Stopped during readiness/);
+});
+
+function measuredElement(
+  position = { top: 1200, left: 30 },
+  dimensions = { width: 100, height: 40 },
+) {
+  const events: { type: string; options: MeasuredTouchEvent }[] = [];
+  return {
+    events,
+    offset: async () => position,
+    size: async () => dimensions,
+    touchstart: async (options: MeasuredTouchEvent) => {
+      events.push({ type: 'start', options });
+    },
+    touchend: async (options: MeasuredTouchEvent) => {
+      events.push({ type: 'end', options });
+    },
+  };
+}
+
+test('measured taps use the document center and subtract page scroll only from clientY', async () => {
+  assert.equal(typeof wechatVerification.tapMeasuredElement, 'function');
+  const element = measuredElement();
+  await wechatVerification.tapMeasuredElement(
+    element,
+    {
+      height: 600,
+      scrollTop: async () => '1000',
+      scrollTo: async () => assert.fail('An already visible element should not scroll'),
+    },
+    { intervalMs: 1 },
+  );
+  const point = { identifier: 0, pageX: 80, pageY: 1220, clientX: 80, clientY: 220 };
+  assert.deepEqual(element.events, [
+    { type: 'start', options: { touches: [point], changedTouches: [point] } },
+    { type: 'end', options: { touches: [], changedTouches: [point] } },
+  ]);
+});
+
+test('measured taps wait for actual scrolling and layout to settle before touching', async () => {
+  const element = measuredElement();
+  let scrollRequested = false;
+  let samples = 0;
+  const scrolls: number[] = [];
+  const scrollingElement = {
+    ...element,
+    // A render during scrolling moves the button after the request was sent.
+    offset: async () => ({ top: samples < 3 ? 1200 : 1240, left: 30 }),
+    touchstart: async (options: MeasuredTouchEvent) => {
+      assert.ok(samples >= 4, 'The touch must wait for the final scroll and layout');
+      await element.touchstart(options);
+    },
+  };
+  await wechatVerification.tapMeasuredElement(
+    scrollingElement,
+    {
+      height: 600,
+      scrollTop: async () => {
+        if (!scrollRequested) return 0;
+        samples += 1;
+        return samples === 1 ? 0 : samples === 2 ? 750 : 920;
+      },
+      scrollTo: async (top) => {
+        scrollRequested = true;
+        scrolls.push(top);
+      },
+    },
+    { timeoutMs: 1000, intervalMs: 1 },
+  );
+  assert.deepEqual(scrolls, [920]);
+  assert.equal(element.events[0]?.options.touches[0]?.pageY, 1260);
+  assert.equal(element.events[0]?.options.touches[0]?.clientY, 340);
+});
+
+test('measured taps reject invalid or empty layout without sending a touch', async () => {
+  for (const layout of [
+    { top: Number.NaN },
+    { left: Number.POSITIVE_INFINITY },
+    { width: 0 },
+    { height: -1 },
+    { scroll: Number.NaN },
+    { viewportHeight: 0 },
+  ]) {
+    const element = measuredElement(
+      { top: layout.top ?? 20, left: layout.left ?? 30 },
+      { width: layout.width ?? 100, height: layout.height ?? 40 },
+    );
+    await assert.rejects(
+      wechatVerification.tapMeasuredElement(
+        element,
+        {
+          height: layout.viewportHeight ?? 600,
+          scrollTop: async () => layout.scroll ?? 0,
+          scrollTo: async () => assert.fail('Invalid layout must not scroll'),
+        },
+        { intervalMs: 1 },
+      ),
+      /Invalid.*layout/i,
+    );
+    assert.deepEqual(element.events, []);
+  }
+});
+
+test('measured taps reject failed scrolling without sending a touch', async () => {
+  const element = measuredElement();
+  await assert.rejects(
+    wechatVerification.tapMeasuredElement(
+      element,
+      {
+        height: 600,
+        scrollTop: async () => 0,
+        scrollTo: async () => {
+          throw new Error('Page scroll failed');
+        },
+      },
+      { intervalMs: 1 },
+    ),
+    /Page scroll failed/,
+  );
+  assert.deepEqual(element.events, []);
+});
+
+test('measured taps time out when scrolling never exposes the target', async () => {
+  const element = measuredElement();
+  let scrollRequests = 0;
+  await assert.rejects(
+    wechatVerification.tapMeasuredElement(
+      element,
+      {
+        height: 600,
+        scrollTop: async () => 0,
+        scrollTo: async () => {
+          scrollRequests += 1;
+        },
+      },
+      { timeoutMs: 30, intervalMs: 1 },
+    ),
+    /Timed out: WeChat measured tap/,
+  );
+  assert.equal(scrollRequests, 1);
+  assert.deepEqual(element.events, []);
+});
+
+test('measured taps bound stalled reads and ignore layout arriving after cancellation', async () => {
+  const element = measuredElement({ top: 20, left: 30 });
+  let finishOffset!: (value: { top: number; left: number }) => void;
+  await assert.rejects(
+    wechatVerification.tapMeasuredElement(
+      {
+        ...element,
+        offset: () =>
+          new Promise((resolve) => {
+            finishOffset = resolve;
+          }),
+      },
+      { height: 600, scrollTop: async () => 0, scrollTo: async () => {} },
+      { timeoutMs: 20, intervalMs: 1 },
+    ),
+    /Timed out: WeChat measured tap/,
+  );
+  finishOffset({ top: 20, left: 30 });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(element.events, []);
+  const cancellation = new AbortController();
+  cancellation.abort(new Error('Cancelled measured tap'));
+  await assert.rejects(
+    wechatVerification.tapMeasuredElement(
+      element,
+      { height: 600, scrollTop: async () => 0, scrollTo: async () => {} },
+      { signal: cancellation.signal },
+    ),
+    /Cancelled measured tap/,
+  );
+  assert.deepEqual(element.events, []);
 });
 
 test('runner help works without a CLI, optional SDK, valid ports or simulator access', () => {
