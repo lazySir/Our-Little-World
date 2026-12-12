@@ -6,7 +6,7 @@ import { TooltipComponent, LegendComponent, GridComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { money } from '../domain';
 echarts.use([PieChart, BarChart, TooltipComponent, LegendComponent, GridComponent, CanvasRenderer]);
-const props = defineProps<{ stats: any }>();
+const props = defineProps<{ stats: any; monthLabel?: string }>();
 const categoryEl = ref<HTMLElement>(),
   trendEl = ref<HTMLElement>();
 let categoryChart: echarts.ECharts, trendChart: echarts.ECharts, observer: ResizeObserver;
@@ -108,14 +108,67 @@ onUnmounted(() => {
         <h3>支出都花在哪里</h3>
         <span class="muted">分类统计</span>
       </div>
-      <div ref="categoryEl" class="chart-canvas" role="img" aria-label="本月支出分类饼图" />
+      <div v-if="!stats.expense" class="chart-empty">所选月份暂无支出，分类图暂无数据。</div>
+      <div
+        ref="categoryEl"
+        class="chart-canvas"
+        role="img"
+        :aria-label="`${monthLabel || '所选月份'}支出分类饼图`"
+      />
+      <details v-if="stats.categories.length" class="chart-data">
+        <summary>查看分类金额</summary>
+        <ul>
+          <li v-for="item in stats.categories" :key="item.name">
+            {{ item.name }}：¥ {{ money(item.value) }}
+          </li>
+        </ul>
+      </details>
     </section>
     <section class="panel min-w-0">
       <div class="section-head">
-        <h3>这个月的生活曲线</h3>
+        <h3>所选月份的生活曲线</h3>
         <span class="muted">每日收支 · 元</span>
       </div>
-      <div ref="trendEl" class="chart-canvas" role="img" aria-label="本月每日收支柱状图" />
+      <div
+        ref="trendEl"
+        class="chart-canvas"
+        role="img"
+        :aria-label="`${monthLabel || '所选月份'}每日收支柱状图`"
+      />
+      <details class="chart-data">
+        <summary>查看每日收支金额</summary>
+        <ul>
+          <li v-for="date in Object.keys(stats.days).sort()" :key="date">
+            {{ date }}：收入 ¥ {{ money(stats.days[date].income) }}，支出 ¥
+            {{ money(stats.days[date].expense) }}
+          </li>
+        </ul>
+      </details>
     </section>
   </div>
 </template>
+<style scoped>
+.chart-empty {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  padding-top: 8px;
+}
+.chart-data {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.9;
+}
+.chart-data summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0;
+}
+.chart-data summary:focus-visible {
+  outline: 2px solid var(--accent-dark);
+  outline-offset: 2px;
+}
+.chart-data ul {
+  padding-left: 18px;
+  margin: 4px 0;
+}
+</style>

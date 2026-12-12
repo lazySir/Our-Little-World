@@ -1,39 +1,59 @@
 # README 配图来源与维护
 
-本目录用于根 [README](../../../../README.md) 的图文教程。制作日期：**2026-12-03**；页面依据文档改版前的业务源码 `25f40466b3e44e229dc09f09bd0eff7d29a2b53d`。
+本目录用于根 [README](../../../../README.md) 的图文教程。初次制作日期为 **2026-12-03**，依据当时业务源码 `25f40466b3e44e229dc09f09bd0eff7d29a2b53d`；**2026-12-12** 按本轮界面改动刷新首页、点餐和账本配图，具体范围见下方。未列入本次刷新的图片保留原日期与平台说明。
 
 ## 图片是怎样得到的
 
 - **真实页面截图：**启动独立临时目录中的 API 与主 Web，使用独立 SQLite、附件目录和本机端口。截图中的小林、小禾、豆豆、文字、日期与金额都是虚构演示数据。
 - **页面与表单：**通过真实页面展示列表、填写表单、操作购物篮，以及完成愿望并收藏为回忆。演示记录在隔离 API 中准备；不是在图片上重绘一套不存在的界面。
-- **裁切与标注：**保留实际页面像素，裁去无关区域，在外侧增加统一标题、底色和字段编号。编号对应 README 的填写说明，不是应用原有按钮。
+- **裁切与标注：**保留实际页面像素，裁去无关区域，在外侧增加统一标题与底色。旧版部分表单另有字段编号，对应 README 的填写说明；标题与编号不是应用原有按钮。
 - **内容插画：**菜单、回忆和成长记录中的餐饮、风景、手记与兔子图案是本次用 SVG 制作的演示素材，图内标注“演示插画 · 非照片”。没有使用用户的真实照片。
 - **封面与流程图：**使用 HTML/CSS 排版后生成 PNG。封面的小屋来自仓库已有的 `apps/web/src/components/HouseArt.vue`；流程图根据当前安装、连接与备份行为绘制。
-- **平台范围：**本目录的应用画面均为主 Web，包括手机响应式画面。根 README 另行引用的微信官方模拟器图片存放在上一级目录，并保留原有平台与版本图注。
+- **平台范围：**原有应用画面为主 Web，包括手机响应式画面。2026-12-12 新增的 `uni-ledger-scope.png` 为 uni-app H5 浏览器预览；上一级 `wechat-ledger-filter-empty.png` 同步更新为 H5 预览并在图上明确标注，不代表微信小程序或真机截图。其余微信官方模拟器图片保留原有平台与版本图注。
 
 ## 配图目录
 
-| 图片                                                       | 讲解内容                                        |
-| ---------------------------------------------------------- | ----------------------------------------------- |
-| `cover.png`                                                | 项目封面与双人生活手账定位                      |
-| `product-preview.png`                                      | 桌面首页与 390px 手机首页组合                   |
-| `start-map.png`                                            | 启动、创建、邀请与共同使用                      |
-| `connection-map.png`                                       | 客户端、同一个 API、数据库与附件目录            |
-| `story-map.png`                                            | 愿望、晚餐、账本和回忆之间的阅读路径            |
-| `backup-map.png`                                           | JSON、完整 ZIP、停机目录或卷备份的区别          |
-| `setup.png`                                                | 初次创建空表单，未填写账号、密码与验证码        |
-| `home-mood.png`                                            | 选择心情与保存后的双方心情                      |
-| `wish-form.png`、`wish-completed.png`                      | 公园散步愿望的填写与收藏为回忆后的状态          |
-| `meal-form.png`、`meal-cart.png`、`meal-orders.png`        | 菜单、48 + 12 × 2 = 72 元的购物篮、刚提交的订单 |
-| `ledger-form.png`、`ledger-list.png`、`ledger-records.png` | 72 元晚餐账目、月份统计与账目明细               |
-| `anniversary-form.png`、`anniversary-list.png`             | 2024-12-08 相识日与每年重复                     |
-| `calendar-list.png`                                        | 12 月 5 日的愿望及来源入口                      |
-| `memory-form.png`、`memory-list.png`                       | 湖边的热茶、标签与演示图片                      |
-| `baby-form.png`、`growth-form.png`、`baby-list.png`        | 豆豆档案、一次测量、自动相册与第一个曲线点      |
-| `pregnancy-form.png`、`pregnancy-list.png`                 | 出门前的小清单与备忘记录                        |
-| `work-form.png`、`work-list.png`                           | 工作手记的文字、标签与图片                      |
-| `letter-form.png`、`letter-list.png`                       | 写给 2027-01-01 的信与封存状态                  |
-| `settings.png`、`backup.png`                               | 个人昵称、共享主题及导出恢复入口                |
+| 图片                                                       | 讲解内容                                         |
+| ---------------------------------------------------------- | ------------------------------------------------ |
+| `cover.png`                                                | 项目封面与双人生活手账定位                       |
+| `product-preview.png`                                      | 1440px 桌面首页与 375px 手机首页组合             |
+| `start-map.png`                                            | 启动、创建、邀请与共同使用                       |
+| `connection-map.png`                                       | 客户端、同一个 API、数据库与附件目录             |
+| `story-map.png`                                            | 愿望、晚餐、账本和回忆之间的阅读路径             |
+| `backup-map.png`                                           | JSON、完整 ZIP、停机目录或卷备份的区别           |
+| `setup.png`                                                | 初次创建空表单，未填写账号、密码与验证码         |
+| `home-mood.png`                                            | 选择心情与保存后的双方心情                       |
+| `home-actions.png`                                         | 首页行动原因、突出事项与直达入口                 |
+| `wish-form.png`、`wish-completed.png`                      | 公园散步愿望的填写与收藏为回忆后的状态           |
+| `meal-form.png`、`meal-cart.png`、`meal-orders.png`        | 菜单、48 + 12 × 2 = 72 元的购物篮、刚提交的订单  |
+| `meal-decision.png`、`meal-list.png`                       | 当前筛选内随机候选、手动确认与已选摘要           |
+| `ledger-form.png`、`ledger-list.png`、`ledger-records.png` | 72 元晚餐账目、月份统计与账目明细                |
+| `ledger-scope.png`                                         | 历史月份整月概览与关键词匹配小计                 |
+| `anniversary-form.png`、`anniversary-list.png`             | 2024-12-08 相识日与每年重复                      |
+| `calendar-list.png`                                        | 12 月 5 日的愿望及来源入口                       |
+| `memory-form.png`、`memory-list.png`                       | 湖边的热茶、标签与演示图片                       |
+| `baby-form.png`、`growth-form.png`、`baby-list.png`        | 豆豆档案、一次测量、自动相册与第一个曲线点       |
+| `pregnancy-form.png`、`pregnancy-list.png`                 | 出门前的小清单与备忘记录                         |
+| `work-form.png`、`work-list.png`                           | 工作手记的文字、标签与图片                       |
+| `letter-form.png`、`letter-list.png`                       | 写给 2027-01-01 的信与封存状态                   |
+| `settings.png`、`backup.png`                               | 个人昵称、共享主题及导出恢复入口                 |
+| `uni-ledger-scope.png`                                     | uni-app H5：历史月份整月概览、分类与筛选明细范围 |
+
+## 2026-12-12 Web 体验更新截图
+
+- **源码：**本轮 `DashboardPage.vue`、`MealsPage.vue`、`LedgerPage.vue` 与 `LedgerCharts.vue`；基于 `984f5bf` 的本次改动。
+- **环境：**独立临时运行目录、SQLite、附件与本机端口；桌面视口 1440 × 1050，手机视口 375 × 812。组合封面会等比缩放页面，独立功能图保留截图内容并添加外侧说明。
+- **刷新文件：**`product-preview.png`、`home-mood.png`、`meal-cart.png`、`meal-orders.png`、`ledger-form.png`、`ledger-list.png`。
+- **新增文件：**`home-actions.png`、`meal-decision.png`、`meal-list.png`、`ledger-scope.png`。
+- **演示数据：**小林与小禾的虚构空间；一份 48 元牛腩、两杯各 12 元拿铁组成 72 元订单。12 月账本包含 12,000 元收入和 72 元晚餐；11 月账本包含 6,000 元收入与 205 元支出，搜索“晚餐”仅匹配一笔 72 元支出。表单使用 2026-12-03 的实际发生日示例，截取于 2026-12-12。
+- **复核：**实际查看桌面与手机首页、购物篮、历史账本和表单；操作时检查浏览器异常。另检查键盘激活入口、可见焦点与减少动态效果偏好。图片不包含私人记录、密码、验证码或令牌。
+
+## 2026-12-12 uni-app 账本体验更新截图
+
+- **源码：**本次改动中的 `apps/uni/src/pages/ledger/index.vue`；真实 H5 页面，390 × 844 浏览器视口，完整页面截图。
+- **文件：**`uni-ledger-scope.png` 与上一级 `wechat-ledger-filter-empty.png`。图片顶部的标题与“H5 浏览器预览 / 隔离演示数据”是截图外侧说明，不是应用中的组件。
+- **数据：**独立临时 SQLite 与附件目录；虚构的共同生活基金、房租、晚餐及付款人。历史月份取验收时业务日期的上个月，示例收入 10,000 元、住房支出 4,800 元、晚餐支出 120 元，关键词“餐饮”仅匹配一笔 120 元支出。
+- **生成与验收：**`apps/uni/tests/e2e/ledger-decision.spec.ts` 使用真实月份滚轮、筛选、清除、回到本月与保存操作，并检查手机操作目标与水平溢出。截图不包含账号密码、验证码、令牌或真实私有记录。
 
 ## 更新时保持一致
 

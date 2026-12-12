@@ -33,6 +33,90 @@ const upcoming = computed(() =>
     .sort((a, b) => a.next.days - b.next.days)
     .slice(0, 3),
 );
+const moodInput = ref<{ focus: () => void }>();
+type HomeAction = {
+  id: string;
+  title: string;
+  reason: string;
+  label: string;
+  icon: string;
+  to?: string | { path: string; query: { record: string } };
+};
+const recordLink = (path: string, id: string) => ({ path, query: { record: id } });
+const actions = computed<HomeAction[]>(() => {
+  const result: HomeAction[] = [];
+  const anniversary = upcoming.value.find((item) => item.next.days <= 7);
+  if (anniversary)
+    result.push({
+      id: `anniversary-${anniversary.id}`,
+      title: anniversary.title,
+      reason:
+        anniversary.next.days === 0
+          ? '就在今天'
+          : `${anniversary.next.days} 天后，提前准备一点心意`,
+      label: '查看纪念日',
+      icon: 'calendar',
+      to: recordLink('/anniversaries', anniversary.id),
+    });
+  const wish = [...(data.value?.pendingWishes || [])]
+    .filter((item) => item.targetDate && item.targetDate <= dashboardDate.value)
+    .sort((a, b) => a.targetDate!.localeCompare(b.targetDate!))[0];
+  if (wish)
+    result.push({
+      id: `wish-${wish.id}`,
+      title: wish.title,
+      reason:
+        wish.targetDate === dashboardDate.value
+          ? '目标日是今天'
+          : `原定 ${wish.targetDate}，一起看看是否调整计划`,
+      label: '看看这个愿望',
+      icon: 'wish',
+      to: recordLink('/wishes', wish.id),
+    });
+  if (!ownMood.value)
+    result.push({
+      id: 'mood',
+      title: '留一句今天的心情',
+      reason: '今天还没有记下自己的感受',
+      label: '去写心情',
+      icon: 'sun',
+    });
+  if (session.user?.role === 'owner' && !session.partner)
+    result.push({
+      id: 'invite',
+      title: '邀请另一半回家',
+      reason: '到小设置中生成一次性邀请码',
+      label: '去邀请',
+      icon: 'people',
+      to: '/settings',
+    });
+  if (data.value?.counts?.wishes === 0)
+    result.push({
+      id: 'first-wish',
+      title: '写下第一个共同愿望',
+      reason: '从一件想一起做的小事开始',
+      label: '去写愿望',
+      icon: 'wish',
+      to: '/wishes',
+    });
+  if (!result.length)
+    result.push({
+      id: 'memory',
+      title: '收藏今天的小美好',
+      reason: '把一个喜欢的瞬间留给未来的我们',
+      label: '去记录回忆',
+      icon: 'photo',
+      to: '/memories',
+    });
+  return result.slice(0, 3);
+});
+function focusMood() {
+  moodInput.value?.focus();
+  document.getElementById('today-mood')?.scrollIntoView({
+    block: 'center',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+  });
+}
 async function load() {
   loading.value = true;
   error.value = '';
@@ -69,6 +153,7 @@ onMounted(load);
 </script>
 <template>
   <PageHeader
+    class="home-page-header"
     title="平凡日子，也闪闪发光"
     description="这里收藏着我们的小事，和所有值得期待的明天。"
     ><router-link to="/memories"
@@ -76,8 +161,36 @@ onMounted(load);
         ><AppIcon name="plus" :size="16" />记录这一刻</el-button
       ></router-link
     ></PageHeader
-  ><LoadState :loading="loading" :error="error" @retry="load"
-    ><div class="dashboard-top">
+  ><LoadState :loading="loading" :error="error" @retry="load">
+    <section class="home-actions panel" aria-labelledby="home-actions-title">
+      <div class="home-actions-heading">
+        <h3 id="home-actions-title">今天可以一起做</h3>
+        <p>临近的日子与计划，先从一件小事开始。更多安排可到愿望与日历查看。</p>
+      </div>
+      <div class="home-actions-grid">
+        <component
+          :is="action.to ? 'router-link' : 'button'"
+          v-for="(action, index) in actions"
+          :key="action.id"
+          :to="action.to"
+          :type="action.to ? undefined : 'button'"
+          class="home-action"
+          :class="{ primary: index === 0 }"
+          :data-action-id="action.id"
+          @click="action.id === 'mood' && focusMood()"
+        >
+          <span class="home-action-icon"><AppIcon :name="action.icon" :size="20" /></span>
+          <span class="home-action-content">
+            <small>{{ index === 0 ? '先看看 · ' : '也可以 · ' }}{{ action.reason }}</small>
+            <strong>{{ action.title }}</strong>
+            <span class="home-action-label"
+              >{{ action.label }} <AppIcon name="arrow" :size="14"
+            /></span>
+          </span>
+        </component>
+      </div>
+    </section>
+    <div class="dashboard-top">
       <section class="home-hero panel">
         <div>
           <p class="eyebrow">TOGETHER IS A BEAUTIFUL PLACE</p>
@@ -89,7 +202,7 @@ onMounted(load);
         </div>
         <HouseArt />
       </section>
-      <section class="mood-panel panel">
+      <section id="today-mood" class="mood-panel panel">
         <div class="section-head">
           <h3><AppIcon name="sun" :size="18" />今天的心情</h3>
           <span class="muted">{{ dashboardDate.slice(5).replace('-', '.') }}</span>
@@ -109,7 +222,9 @@ onMounted(load);
           </button>
         </div>
         <el-input
+          ref="moodInput"
           v-model="note"
+          aria-label="今天的心情备注"
           :disabled="saving"
           maxlength="200"
           placeholder="留一句今天的小心情…"
@@ -151,7 +266,10 @@ onMounted(load);
           /></router-link>
         </div>
         <div v-if="data?.pendingWishes?.length" class="home-wishes">
-          <router-link v-for="wish in data.pendingWishes.slice(0, 4)" :key="wish.id" to="/wishes"
+          <router-link
+            v-for="wish in data.pendingWishes.slice(0, 4)"
+            :key="wish.id"
+            :to="recordLink('/wishes', wish.id)"
             ><span class="wish-check" /><span>{{ wish.title }}</span
             ><small v-if="wish.targetDate">{{ wish.targetDate.slice(5).replace('-', '.') }}</small
             ><AppIcon name="arrow" :size="14"
@@ -174,7 +292,10 @@ onMounted(load);
           /></router-link>
         </div>
         <div v-if="upcoming.length" class="home-anniversaries">
-          <router-link v-for="ann in upcoming" :key="ann.id" to="/anniversaries"
+          <router-link
+            v-for="ann in upcoming"
+            :key="ann.id"
+            :to="recordLink('/anniversaries', ann.id)"
             ><span class="ann-icon"
               ><AppIcon :name="ann.icon === 'heart' ? 'heart' : 'calendar'" :size="22" /></span
             ><span
@@ -182,9 +303,10 @@ onMounted(load);
               ><small>{{ ann.next.date.replaceAll('-', '.') }}</small></span
             >
             <div class="countdown">
-              <strong>{{ Math.abs(ann.next.days) }}</strong><small>{{
-                ann.next.days < 0 ? '天前' : '天后'
-              }}</small>
+              <strong>{{ ann.next.days === 0 ? '今天' : ann.next.days }}</strong><small
+                v-if="ann.next.days !== 0"
+                >天后</small
+              >
             </div></router-link
           >
         </div>
@@ -234,10 +356,15 @@ onMounted(load);
         <router-link
           v-for="(item, index) in data.recentMemories.slice(0, 3)"
           :key="item.id"
-          to="/memories"
+          :to="recordLink('/memories', item.id)"
           class="recent-memory panel"
           :class="`memory-tone-${index}`"
-          ><el-image v-if="cover(item)" :src="cover(item)" @error="refreshAssetOnError(coverAsset(item))" fit="cover" />
+          ><el-image
+            v-if="cover(item)"
+            :src="cover(item)"
+            @error="refreshAssetOnError(coverAsset(item))"
+            fit="cover"
+          />
           <div v-else class="memory-no-photo">
             <AppIcon name="photo" :size="35" /><span>A LITTLE MOMENT</span>
           </div>
@@ -275,3 +402,108 @@ onMounted(load);
       /></router-link></div
   ></LoadState>
 </template>
+
+<style scoped>
+.home-actions {
+  padding: 22px;
+  margin-bottom: 24px;
+}
+.home-actions-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 16px;
+}
+.home-actions-heading p {
+  color: #756f61;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.home-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.home-action {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.home-action.primary {
+  border-color: #b9c6a9;
+  background: var(--accent-soft);
+}
+.home-action:hover {
+  border-color: var(--accent-dark);
+}
+.home-action-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent-dark);
+}
+.home-action-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+}
+.home-action-content small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #756f61;
+}
+.home-action-content strong {
+  font-size: 15px;
+  line-height: 1.6;
+}
+.home-action-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-dark);
+  font-size: 12px;
+}
+#today-mood {
+  scroll-margin-block: 24px;
+}
+.mood-bottom :deep(.el-button) {
+  min-height: 44px;
+}
+@media (max-width: 620px) {
+  .home-page-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .home-page-header :deep(.header-actions) {
+    padding-top: 0;
+    justify-content: flex-start;
+  }
+  .home-page-header :deep(.header-actions .el-button) {
+    min-height: 44px;
+  }
+  .home-page-header :deep(.page-description) {
+    max-width: none;
+  }
+  .home-actions {
+    padding: 18px;
+  }
+  .home-action {
+    padding: 13px;
+  }
+}
+</style>

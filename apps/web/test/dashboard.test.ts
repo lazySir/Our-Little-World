@@ -47,6 +47,11 @@ function setup(t: any, withDate = true) {
   };
   const writes: any[] = [];
   const errors: string[] = [];
+  const session = require('vue').reactive({
+    user: { id: 'owner', role: 'owner' },
+    space: { name: '我们' },
+    partner: null,
+  });
   const api = {
     get: async () => structuredClone(dashboard),
     post: async (path: string, body: any) => {
@@ -78,7 +83,7 @@ function setup(t: any, withDate = true) {
   const component = execute(script.content, {
     '../api': { api, assetUrl: () => '' },
     '../domain': domain,
-    '../stores/session': { useSession: () => ({ user: { id: 'owner' }, space: { name: '我们' } }) },
+    '../stores/session': { useSession: () => session },
     vue: { ...require('vue'), onMounted() {} },
     'element-plus': {
       ElMessage: {
@@ -169,6 +174,79 @@ test('dashboard anniversary countdown uses the same date as its response', async
   await s.view.load();
   assert.equal(s.view.upcoming.value.length, 1);
   assert.equal(s.view.upcoming.value[0].next.days, 0);
+});
+
+test('dashboard prioritizes a nearby anniversary and links directly to its record', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  assert.equal(s.view.actions.value[0].id, 'anniversary-today');
+  assert.equal(s.view.actions.value[0].reason, '就在今天');
+  assert.deepEqual(s.view.actions.value[0].to, {
+    path: '/anniversaries',
+    query: { record: 'today' },
+  });
+  assert.ok(s.view.actions.value.length <= 3);
+});
+
+test('dashboard picks the earliest due wish only from returned records using the service day', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  s.view.data.value.upcomingAnniversaries = [
+    { id: 'later', title: '下个月', date: '2026-11-10', recurring: false },
+  ];
+  s.view.data.value.pendingWishes = [
+    { id: 'future', title: '明天再说', targetDate: '2026-11-01' },
+    { id: 'today', title: '今天的约定', targetDate: serverDate },
+    { id: 'earliest', title: '一起聊聊计划', targetDate: '2026-10-01' },
+    { id: 'undated', title: '随时都可以', targetDate: null },
+  ];
+  assert.equal(s.view.actions.value[0].id, 'wish-earliest');
+  assert.deepEqual(s.view.actions.value[0].to, { path: '/wishes', query: { record: 'earliest' } });
+  assert.equal(
+    s.view.actions.value.filter((action: any) => action.id.startsWith('wish-')).length,
+    1,
+  );
+  assert.ok(!s.view.actions.value.some((action: any) => action.id === 'anniversary-later'));
+});
+
+test('dashboard includes a recurring anniversary seven days away and excludes later days', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  s.view.data.value.upcomingAnniversaries = [
+    { id: 'seven', title: '七天后的纪念', date: '2020-11-07', recurring: true },
+  ];
+  assert.equal(s.view.actions.value[0].id, 'anniversary-seven');
+  assert.match(s.view.actions.value[0].reason, /^7 天后/);
+  s.view.data.value.upcomingAnniversaries[0].date = '2020-11-08';
+  assert.ok(!s.view.actions.value.some((action: any) => action.id.startsWith('anniversary-')));
+});
+
+test('dashboard mood action disappears after saving and invitation is owner only', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  s.advanceServiceDay('2026-11-01');
+  await s.view.load();
+  assert.ok(s.view.actions.value.some((action: any) => action.id === 'mood'));
+  await s.view.saveMood();
+  assert.ok(!s.view.actions.value.some((action: any) => action.id === 'mood'));
+  assert.ok(s.view.actions.value.some((action: any) => action.id === 'invite'));
+  s.view.session.user.role = 'member';
+  assert.ok(!s.view.actions.value.some((action: any) => action.id === 'invite'));
+  s.view.session.user.role = 'owner';
+  s.view.session.partner = { id: 'partner' };
+  assert.ok(!s.view.actions.value.some((action: any) => action.id === 'invite'));
+});
+
+test('dashboard offers a first wish only for a known empty collection and a memory fallback', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  s.view.session.partner = { id: 'partner' };
+  s.view.data.value.upcomingAnniversaries = [];
+  s.view.data.value.pendingWishes = [];
+  s.view.data.value.counts = { wishes: 0 };
+  assert.equal(s.view.actions.value[0].id, 'first-wish');
+  s.view.data.value.counts.wishes = 2;
+  assert.equal(s.view.actions.value[0].id, 'memory');
 });
 
 test('dashboard renders its service date and the month matching the monthly totals', async (t) => {

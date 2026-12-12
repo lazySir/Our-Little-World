@@ -11,7 +11,7 @@ defineProps<{ path: string; missing: boolean }>();
       show-icon
       :closable="false"
     />
-    <span v-else class="tag green">来自共享日历</span>
+    <span v-else class="tag green">正在查看单条记录</span>
     <router-link :to="path" replace class="text-link">查看全部</router-link>
   </div>
 </template>

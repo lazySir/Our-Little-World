@@ -15,6 +15,7 @@ function compilePage(path: string, kind: 'baby' | 'ledger' | 'work', initialItem
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor;
   const script = compileScript(descriptor, { id: `filtered-empty-${kind}` });
   const items = ref(initialItems);
+  const saveResult = ref(true);
   const refs = {
     session: { theme: 'cream', user: { nickname: '我' } },
     items,
@@ -25,7 +26,11 @@ function compilePage(path: string, kind: 'baby' | 'ledger' | 'work', initialItem
     editor: ref(false),
     formError: ref(''),
     load() {},
-    save() {},
+    async save(data: any, id?: string) {
+      if (!saveResult.value) return false;
+      if (!id) items.value.push({ id: 'new-record', ...data });
+      return true;
+    },
     remove() {},
   };
   const serverBusinessDate = ref('2026-11-21');
@@ -91,7 +96,7 @@ function compilePage(path: string, kind: 'baby' | 'ledger' | 'work', initialItem
     },
   }).render;
   const context = proxyRefs(view);
-  return { view, items, previewCalls, render: () => render(context, [], {}, context) };
+  return { view, items, previewCalls, saveResult, render: () => render(context, [], {}, context) };
 }
 
 function childrenOf(value: any): any {
@@ -160,7 +165,7 @@ test('baby growth search and type filters offer a clear-filter empty state', () 
   assert.equal(page.view.filtered.value.length, 1);
 });
 
-test('ledger month and type filters can be cleared together to reveal current-month entries', () => {
+test('ledger clearing detail filters preserves the selected historical month', () => {
   const page = compilePage('../src/pages/ledger/index.vue', 'ledger', [
     { id: 'ledger-nov', date: '2026-11-05', type: 'income', amountCents: 2000, category: '收入' },
     { id: 'ledger-oct', date: '2026-10-05', type: 'income', amountCents: 1000, category: '收入' },
@@ -173,20 +178,173 @@ test('ledger month and type filters can be cleared together to reveal current-mo
   assert.equal(emptyState.props.title, '没有匹配的账本记录');
   assert.equal(emptyState.props.action, '清除筛选');
   emptyState.props.onAction();
-  assert.equal(page.view.month.value, '2026-11');
+  assert.equal(page.view.month.value, '2026-10');
   assert.equal(page.view.filter.value, 'all');
   assert.deepEqual(
     page.view.filtered.value.map((record: any) => record.id),
-    ['ledger-nov'],
+    ['ledger-oct'],
   );
 });
 
-test('choosing the current ledger month still counts as an explicit filter', () => {
+test('choosing a ledger month supplies context rather than a detail filter', () => {
   const page = compilePage('../src/pages/ledger/index.vue', 'ledger', []);
   page.view.selectMonth('2026-11');
 
-  assert.equal(page.view.hasFilter.value, true);
-  assert.equal(findEmptyState(page.render()).props.title, '没有匹配的账本记录');
+  assert.equal(page.view.hasFilter.value, false);
+  assert.equal(findEmptyState(page.render()).props.title, '这一页账本还是空的');
+});
+
+test('ledger separates historical full-month totals from matching detail totals', () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', [
+    {
+      id: 'income',
+      date: '2026-10-01',
+      type: 'income',
+      amountCents: 100000,
+      category: '工资',
+      payer: '我',
+    },
+    {
+      id: 'food',
+      date: '2026-10-05',
+      type: 'expense',
+      amountCents: 12000,
+      category: '餐饮',
+      payer: '我',
+    },
+    {
+      id: 'rent',
+      date: '2026-10-06',
+      type: 'expense',
+      amountCents: 60000,
+      category: '住房',
+      payer: '我们',
+    },
+    {
+      id: 'other-month',
+      date: '2026-11-01',
+      type: 'expense',
+      amountCents: 99000,
+      category: '购物',
+    },
+  ]);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = ' 餐饮 ';
+  page.view.filter.value = 'expense';
+
+  assert.equal(page.view.monthLabel.value, '2026 年 10 月');
+  assert.deepEqual(page.view.summary.value, { income: 100000, expense: 72000 });
+  assert.deepEqual(page.view.matchingSummary.value, { count: 1, income: 0, expense: 12000 });
+  assert.equal(page.view.expenseHint.value, '支出最多：住房 · 60000，占整月支出 83%');
+
+  page.view.query.value = '没有匹配';
+  assert.deepEqual(page.view.matchingSummary.value, { count: 0, income: 0, expense: 0 });
+  assert.deepEqual(page.view.summary.value, { income: 100000, expense: 72000 });
+});
+
+test('ledger reports tied largest expense categories and an explicit no-expense state', () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', [
+    { id: 'food', date: '2026-10-05', type: 'expense', amountCents: 12000, category: '餐饮' },
+    { id: 'travel', date: '2026-10-06', type: 'expense', amountCents: 12000, category: '交通' },
+    { id: 'income', date: '2026-11-01', type: 'income', amountCents: 100000, category: '工资' },
+  ]);
+  page.view.selectMonth('2026-10');
+  assert.equal(page.view.expenseHint.value, '支出并列最多：餐饮、交通 · 各 12000');
+  page.view.selectMonth('2026-11');
+  assert.equal(page.view.expenseHint.value, '所选月份暂无支出记录，暂不能比较分类。');
+});
+
+test('ledger returns to the business month independently from detail conditions', () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', []);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = ' 餐饮 ';
+  page.view.filter.value = 'expense';
+
+  page.view.resetMonth();
+  assert.equal(page.view.month.value, '2026-11');
+  assert.equal(page.view.monthSelected.value, false);
+  assert.equal(page.view.query.value, ' 餐饮 ');
+  assert.equal(page.view.filter.value, 'expense');
+});
+
+test('ledger rendered controls clear conditions and return to this month independently', () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', []);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = '餐饮';
+  const findControl = (name: string) =>
+    findNode(
+      page.render(),
+      (node) => node.type === 'button' && String(node.props?.class || '').includes(name),
+    );
+
+  const clear = findControl('detail-reset');
+  assert.ok(clear);
+  clear.props.onClick();
+  assert.equal(page.view.query.value, '');
+  assert.equal(page.view.month.value, '2026-10');
+  assert.equal(findControl('detail-reset'), undefined);
+
+  const reset = findControl('month-reset');
+  assert.ok(reset);
+  reset.props.onClick();
+  assert.equal(page.view.month.value, '2026-11');
+  assert.equal(findControl('month-reset'), undefined);
+});
+
+test('a new ledger entry becomes visible in its date month after successful save', async () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', []);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = '旧条件';
+  page.view.filter.value = 'income';
+  page.view.openNew();
+  page.view.amount.value = '120';
+  await page.view.saveForm();
+
+  assert.equal(page.view.month.value, '2026-11');
+  assert.equal(page.view.monthSelected.value, true);
+  assert.equal(page.view.query.value, '');
+  assert.equal(page.view.filter.value, 'all');
+  assert.deepEqual(
+    page.view.filtered.value.map((record: any) => record.id),
+    ['new-record'],
+  );
+});
+
+test('failed ledger creation retains the month, conditions and draft', async () => {
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', []);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = '旧条件';
+  page.view.filter.value = 'income';
+  page.view.openNew();
+  page.view.amount.value = '120';
+  page.saveResult.value = false;
+  await page.view.saveForm();
+
+  assert.equal(page.view.month.value, '2026-10');
+  assert.equal(page.view.query.value, '旧条件');
+  assert.equal(page.view.filter.value, 'income');
+  assert.equal(page.view.amount.value, '120');
+});
+
+test('editing a ledger entry retains the existing browsing context', async () => {
+  const item = {
+    id: 'food',
+    date: '2026-10-05',
+    type: 'expense',
+    amountCents: 12000,
+    category: '餐饮',
+  };
+  const page = compilePage('../src/pages/ledger/index.vue', 'ledger', [item]);
+  page.view.selectMonth('2026-10');
+  page.view.query.value = '餐饮';
+  page.view.filter.value = 'expense';
+  page.view.edit(item);
+  page.view.form.date = '2026-11-05';
+  await page.view.saveForm();
+
+  assert.equal(page.view.month.value, '2026-10');
+  assert.equal(page.view.query.value, '餐饮');
+  assert.equal(page.view.filter.value, 'expense');
 });
 
 test('ledger search matches category, note, and payer with normalized whitespace and case', () => {

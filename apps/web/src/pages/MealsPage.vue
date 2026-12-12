@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { MenuItem, Order, Asset } from '../types';
-import { computed, reactive, ref, onMounted } from 'vue';
+import { computed, reactive, ref, onMounted, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api, assetUrl, refreshAssetOnError } from '../api';
 import { useResource } from '../composables/resource';
@@ -40,20 +40,45 @@ const tabs = [
   ['restaurant', '好店收藏'],
   ['favorite', '已收藏'],
 ];
+const normalizedQuery = computed(() => query.value.trim().toLowerCase());
+const hasFilter = computed(() => tab.value !== 'all' || !!normalizedQuery.value);
 const filtered = computed(() =>
   items.value.filter(
     (i) =>
       (tab.value === 'all' || tab.value === 'favorite'
         ? tab.value === 'all' || i.favorite
         : i.category === tab.value) &&
-      (!query.value ||
-        `${i.name} ${i.description}`.toLowerCase().includes(query.value.toLowerCase())),
+      `${i.name} ${i.description}`.toLowerCase().includes(normalizedQuery.value),
   ),
 );
+const choiceScope = computed(() =>
+  JSON.stringify([tab.value, normalizedQuery.value, filtered.value.map((item) => item.id)]),
+);
+const chosen = ref<{ id: string; scope: string } | null>(null);
+watch(choiceScope, () => (chosen.value = null), { flush: 'sync' });
+const suggestion = computed(() =>
+  chosen.value?.scope === choiceScope.value
+    ? filtered.value.find((item) => item.id === chosen.value?.id) || null
+    : null,
+);
+function chooseMeal(random = Math.random) {
+  if (orderBusy.value) return;
+  const candidates = filtered.value.filter((item) => item.id !== suggestion.value?.id);
+  const pool = candidates.length ? candidates : filtered.value;
+  const item = pool[Math.floor(random() * pool.length)];
+  chosen.value = item ? { id: item.id, scope: choiceScope.value } : null;
+}
+function clearFilters() {
+  tab.value = 'all';
+  query.value = '';
+  chosen.value = null;
+}
 const cartRows = computed(() =>
   items.value.filter((i) => cart[i.id]).map((i) => ({ ...i, quantity: cart[i.id] })),
 );
 const total = computed(() => cartRows.value.reduce((sum, i) => sum + i.priceCents * i.quantity, 0));
+const totalQuantity = computed(() => cartRows.value.reduce((sum, item) => sum + item.quantity, 0));
+const unpricedCount = computed(() => cartRows.value.filter((item) => !item.priceCents).length);
 const visibleOrders = computed(() =>
   showAllOrders.value ? orders.value : orders.value.slice(0, 6),
 );
@@ -199,16 +224,16 @@ onMounted(fetchOrders);
 </script>
 <template>
   <PageHeader title="今天吃什么" description="好好吃饭，是我们一起生活最朴素的浪漫。"
-    ><div class="header-actions">
+    ><div class="header-actions meals-header-actions">
       <el-button @click="orderDialog = true" :disabled="!cartRows.length"
         ><AppIcon name="meal" :size="16" />购物篮
-        <el-badge v-if="cartRows.length" :value="cartRows.length" /></el-button
+        <el-badge v-if="totalQuantity" :value="totalQuantity" /></el-button
       ><el-button type="primary" @click="edit()"
         ><AppIcon name="plus" :size="16" />添加收藏</el-button
       >
     </div></PageHeader
   ><LoadState :loading="loading" :error="error" @retry="load"
-    ><div class="toolbar">
+    ><div class="toolbar meals-toolbar">
       <div class="filter-tabs" role="group" aria-label="菜单筛选">
         <button
           v-for="[key, label] in tabs"
@@ -228,10 +253,57 @@ onMounted(fetchOrders);
           }}</span>
         </button>
       </div>
-      <el-input v-model="query" placeholder="搜索菜品、饮品或餐厅" clearable
+      <el-input
+        v-model="query"
+        aria-label="搜索菜品、饮品或餐厅"
+        placeholder="搜索菜品、饮品或餐厅"
+        clearable
         ><template #prefix><AppIcon name="search" :size="15" /></template
       ></el-input>
     </div>
+    <section v-if="items.length" class="meal-choice panel" aria-labelledby="meal-choice-title">
+      <div class="meal-choice-heading">
+        <span class="shortcut-icon sage"><AppIcon name="meal" :size="22" /></span>
+        <div>
+          <h3 id="meal-choice-title">还没想好？帮我选一道</h3>
+          <p>从当前筛选的 {{ filtered.length }} 项中随机选一项，先看看，再决定。</p>
+        </div>
+        <el-button :disabled="!filtered.length || orderBusy" @click="chooseMeal()">{{
+          suggestion ? (filtered.length > 1 ? '换一道' : '只有这一道') : '帮我选一道'
+        }}</el-button>
+      </div>
+      <div v-if="suggestion" class="meal-suggestion" aria-live="polite">
+        <div>
+          <span class="tag">{{ menuCategories[suggestion.category] }}</span>
+          <h4>{{ suggestion.name }}</h4>
+          <p>{{ suggestion.description || '这次随机选中了它，喜欢再加入购物篮。' }}</p>
+          <strong>{{
+            suggestion.priceCents ? `¥ ${money(suggestion.priceCents)}` : '未填价格'
+          }}</strong>
+          <small
+            >随机候选 · {{ suggestion.favorite ? '已收藏' : '来自当前筛选' }} ·
+            点击按钮确认选择</small
+          >
+        </div>
+        <el-button type="primary" :disabled="orderBusy" @click="add(suggestion)"
+          >就选它，加入购物篮</el-button
+        >
+      </div>
+    </section>
+    <p v-if="items.length" class="meal-result-count" role="status">
+      {{ hasFilter ? '筛选结果' : '全部收藏' }} · {{ filtered.length }} 项
+      <button v-if="hasFilter" class="text-link" @click="clearFilters">清除筛选</button>
+    </p>
+    <aside v-if="cartRows.length" class="meal-basket panel" aria-label="已选购物篮">
+      <div role="status">
+        <strong>已选 {{ totalQuantity }} 份 · {{ cartRows.length }} 项</strong>
+        <p>
+          参考合计 <b>¥ {{ money(total) }}</b
+          ><span v-if="unpricedCount"> · {{ unpricedCount }} 项未填价格</span>
+        </p>
+      </div>
+      <el-button type="primary" @click="orderDialog = true">查看购物篮</el-button>
+    </aside>
     <div v-if="filtered.length" class="card-grid">
       <article v-for="item in filtered" :key="item.id" class="panel record-card meal-card">
         <div class="flex items-start justify-between gap-4">
@@ -265,13 +337,13 @@ onMounted(fetchOrders);
           preview-teleported
         />
         <p v-if="item.description" class="body-text">{{ item.description }}</p>
-        <div class="meal-price" v-if="item.priceCents">¥ {{ money(item.priceCents) }}</div>
+        <div class="meal-price" :class="{ 'meal-unpriced': !item.priceCents }">
+          {{ item.priceCents ? `¥ ${money(item.priceCents)}` : '未填价格' }}
+        </div>
         <div class="card-footer">
-          <span class="muted">{{ item.favorite ? '我们都喜欢' : '加入今晚的选择' }}</span><el-button
-            size="small"
-            type="primary"
-            :disabled="orderBusy"
-            @click="add(item)"
+          <span class="muted">{{
+            cart[item.id] ? `已选 ${cart[item.id]} 份` : item.favorite ? '已收藏' : '加入今晚的选择'
+          }}</span><el-button size="small" type="primary" :disabled="orderBusy" @click="add(item)"
             ><AppIcon name="plus" :size="14" />加入购物篮</el-button
           >
         </div>
@@ -279,11 +351,16 @@ onMounted(fetchOrders);
     </div>
     <div v-else class="panel">
       <EmptyState
-        title="好吃的，等我们一起收藏"
-        description="记录一道拿手菜、一杯喜欢的饮品，或者下一次想去的餐厅。"
+        :title="items.length ? '没有找到匹配的美味' : '好吃的，等我们一起收藏'"
+        :description="
+          items.length
+            ? '换个分类或关键词，也可以清除筛选查看全部收藏。'
+            : '记录一道拿手菜、一杯喜欢的饮品，或者下一次想去的餐厅。'
+        "
         icon="meal"
-        action="添加第一道美味"
-        @action="edit()"
+        :action="items.length ? '查看全部收藏' : '添加第一道美味'"
+        :action-icon="items.length ? 'close' : 'plus'"
+        @action="items.length ? clearFilters() : edit()"
       />
     </div>
     <el-alert v-if="orderError" :title="orderError" type="error" :closable="false" class="mt-6" />
@@ -393,11 +470,24 @@ onMounted(fetchOrders);
       <div v-for="i in cartRows" :key="i.id" class="cart-row">
         <span>{{ i.name }}</span>
         <div>
-          <button class="quantity" :disabled="orderBusy" @click="minus(i)">−</button
+          <button
+            class="quantity"
+            :aria-label="`减少${i.name}份数`"
+            :disabled="orderBusy"
+            @click="minus(i)"
+          >
+            −</button
           ><strong>{{ i.quantity }}</strong
-          ><button class="quantity" :disabled="orderBusy" @click="add(i)">＋</button>
+          ><button
+            class="quantity"
+            :aria-label="`增加${i.name}份数`"
+            :disabled="orderBusy"
+            @click="add(i)"
+          >
+            ＋
+          </button>
         </div>
-        <strong>¥ {{ money(i.priceCents * i.quantity) }}</strong>
+        <strong>{{ i.priceCents ? `¥ ${money(i.priceCents * i.quantity)}` : '未填价格' }}</strong>
       </div>
     </div>
     <el-input
@@ -408,8 +498,15 @@ onMounted(fetchOrders);
       placeholder="给今晚留一句备注，例如：记得加辣"
     />
     <div class="order-total">
-      合计 <strong>¥ {{ money(total) }}</strong>
+      参考合计 <strong>¥ {{ money(total) }}</strong>
     </div>
+    <p class="order-price-note">
+      {{
+        unpricedCount
+          ? `其中 ${unpricedCount} 项未填价格，合计仅包含已填价格的项目。`
+          : '按收藏价格计算，仅供安排这一餐时参考。'
+      }}点单用于共同记录。
+    </p>
     <template #footer
       ><el-button :disabled="orderBusy" @click="orderDialog = false">再选选</el-button
       ><el-button type="primary" :loading="orderBusy" @click="submitOrder"
@@ -418,3 +515,177 @@ onMounted(fetchOrders);
     ></el-dialog
   >
 </template>
+
+<style scoped>
+.meal-choice {
+  padding: 22px 24px;
+  margin-bottom: 12px;
+  background: linear-gradient(110deg, var(--surface), var(--accent-soft));
+}
+.meal-choice-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.meal-choice-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.meal-choice h3 {
+  font-size: 17px;
+}
+.meal-choice p,
+.meal-basket p,
+.order-price-note {
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.8;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.meal-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.meal-suggestion > div {
+  flex: 1;
+  min-width: 0;
+}
+.meal-suggestion h4 {
+  display: inline;
+  margin-left: 10px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.meal-suggestion strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--accent-dark);
+}
+.meal-suggestion small {
+  display: block;
+  margin-top: 6px;
+  color: var(--el-text-color-regular);
+  line-height: 1.7;
+}
+.meal-result-count {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+}
+.meal-result-count button {
+  background: transparent;
+  min-height: 44px;
+  padding: 0 12px;
+}
+.meal-basket {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 15px 20px;
+  border-color: var(--accent);
+}
+.meal-basket > div {
+  min-width: 0;
+}
+.meal-basket strong {
+  font-size: 14px;
+}
+.meal-basket b {
+  color: var(--accent-dark);
+}
+.meal-unpriced {
+  font:
+    12px 'Microsoft YaHei',
+    sans-serif;
+  color: var(--el-text-color-regular);
+}
+.meals-header-actions :deep(.el-button),
+.meal-choice :deep(.el-button),
+.meal-basket :deep(.el-button),
+.meal-card :deep(.el-button),
+.meals-toolbar .filter-tab,
+.meal-card .icon-button,
+.order-row .icon-button,
+.order-row :deep(.el-button),
+.quantity {
+  min-height: 44px;
+}
+.meal-card .icon-button,
+.order-row .icon-button,
+.quantity {
+  min-width: 44px;
+}
+.meal-card h3 {
+  overflow-wrap: anywhere;
+}
+.meal-card .card-footer {
+  flex-wrap: wrap;
+}
+.cart-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cart-row > div {
+  gap: 8px;
+}
+@media (max-width: 620px) {
+  .meal-choice {
+    padding: 18px;
+  }
+  .meal-choice-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .meal-choice-heading > .shortcut-icon {
+    display: none;
+  }
+  .meal-choice-heading > div {
+    flex-basis: 100%;
+  }
+  .meal-choice-heading > .el-button {
+    width: 100%;
+  }
+  .meal-suggestion {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .meal-basket {
+    position: sticky;
+    top: 10px;
+    z-index: 12;
+    padding: 12px 14px;
+    gap: 10px;
+    box-shadow: 0 6px 22px rgb(76 72 61 / 10%);
+  }
+  .meal-basket strong {
+    font-size: 13px;
+  }
+  .meal-basket p {
+    font-size: 11px;
+  }
+  .meal-basket .el-button {
+    flex-shrink: 0;
+    padding-inline: 12px;
+  }
+  .cart-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+  }
+  .cart-row > span {
+    grid-column: 1 / -1;
+  }
+}
+</style>

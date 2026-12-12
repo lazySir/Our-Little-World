@@ -10,8 +10,22 @@ import * as domain from '../src/domain.ts';
 const require = createRequire(import.meta.url);
 function setup() {
   const vue = require('vue');
-  const rice = { id: 'rice', name: '米饭', priceCents: 200 };
-  const tea = { id: 'tea', name: '茶', priceCents: 500 };
+  const rice = {
+    id: 'rice',
+    name: '米饭',
+    description: 'Rice bowl',
+    category: 'dish',
+    favorite: true,
+    priceCents: 200,
+  };
+  const tea = {
+    id: 'tea',
+    name: '茶',
+    description: 'Tea time',
+    category: 'drink',
+    favorite: false,
+    priceCents: 500,
+  };
   const writes: { body: any; resolve: (value?: any) => void; reject: (error: Error) => void }[] =
     [];
   const filename = fileURLToPath(new URL('../src/pages/MealsPage.vue', import.meta.url));
@@ -85,4 +99,69 @@ test('a failed order retains its basket and note for retry', async () => {
   ]);
   assert.deepEqual({ ...s.view.cart }, {});
   assert.equal(s.view.orderDialog.value, false);
+});
+
+test('meal search trims whitespace, ignores case and can restore an empty filter result', () => {
+  const { view } = setup();
+  view.query.value = '  RICE  ';
+  assert.deepEqual(
+    view.filtered.value.map((item: any) => item.id),
+    ['rice'],
+  );
+  view.tab.value = 'drink';
+  assert.equal(view.filtered.value.length, 0);
+  assert.equal(view.hasFilter.value, true);
+  view.clearFilters();
+  assert.equal(view.tab.value, 'all');
+  assert.equal(view.query.value, '');
+  assert.equal(view.hasFilter.value, false);
+  assert.equal(view.filtered.value.length, 2);
+});
+
+test('meal choice only uses the current result, avoids the last candidate and needs explicit basket action', () => {
+  const { view } = setup();
+  const before = { ...view.cart };
+  view.chooseMeal(() => 0);
+  assert.equal(view.suggestion.value.id, 'rice');
+  view.chooseMeal(() => 0);
+  assert.equal(view.suggestion.value.id, 'tea');
+  assert.deepEqual({ ...view.cart }, before);
+  view.tab.value = 'dish';
+  assert.equal(view.suggestion.value, null);
+  view.chooseMeal(() => 0);
+  assert.equal(view.suggestion.value.id, 'rice');
+  view.chooseMeal(() => 0.9);
+  assert.equal(view.suggestion.value.id, 'rice');
+  view.add(view.suggestion.value);
+  assert.equal(view.cart.rice, 2);
+  view.query.value = 'no match';
+  view.chooseMeal(() => 0);
+  assert.equal(view.suggestion.value, null);
+  view.query.value = '';
+  assert.equal(view.suggestion.value, null);
+  view.clearFilters();
+  view.chooseMeal(() => 0);
+  view.orderBusy.value = true;
+  view.chooseMeal(() => 0);
+  assert.equal(view.suggestion.value.id, 'rice');
+});
+
+test('basket summary counts portions and distinguishes unpriced items from a complete total', () => {
+  const { view, rice, tea } = setup();
+  view.add(rice);
+  view.add(tea);
+  view.items.value.push({
+    id: 'soup',
+    name: '汤',
+    description: '',
+    category: 'dish',
+    priceCents: 0,
+  });
+  view.add(view.items.value[2]);
+  assert.equal(view.totalQuantity.value, 4);
+  assert.equal(view.total.value, 900);
+  assert.equal(view.unpricedCount.value, 1);
+  view.minus(view.items.value[2]);
+  assert.equal(view.totalQuantity.value, 3);
+  assert.equal(view.unpricedCount.value, 0);
 });

@@ -204,7 +204,10 @@ test('two people can create, share and persist their complete little world', asy
   await expect(page.getByRole('status')).toHaveCount(0);
   await page.getByRole('button', { name: '超开心', exact: true }).click();
   await page.getByPlaceholder('留一句今天的小心情…').fill('今天也认真过日子');
-  await page.getByRole('button', { name: /记下心情|更新心情/ }).click();
+  await page
+    .locator('.mood-bottom')
+    .getByRole('button', { name: /记下心情|更新心情/ })
+    .click();
   await expect(page.locator('.partner-moods')).toContainText('超开心');
   await visit(page, '/wishes', '一起做');
   await page.locator('.header-actions').getByRole('button', { name: '写下愿望' }).click();
@@ -836,7 +839,10 @@ test('mood saves protect pending inputs and preserve a failed draft for retry', 
   };
   await page.route('**/api/moods', handler);
   try {
-    await page.getByRole('button', { name: /记下心情|更新心情/ }).click();
+    await page
+      .locator('.mood-bottom')
+      .getByRole('button', { name: /记下心情|更新心情/ })
+      .click();
     await pending;
     await expect(page.getByPlaceholder('留一句今天的小心情…')).toBeDisabled();
     for (const option of await page.locator('.mood-options button').all())
@@ -854,7 +860,10 @@ test('mood saves protect pending inputs and preserve a failed draft for retry', 
     await Promise.allSettled(tasks);
     await page.unroute('**/api/moods', handler);
   }
-  await page.getByRole('button', { name: /记下心情|更新心情/ }).click();
+  await page
+    .locator('.mood-bottom')
+    .getByRole('button', { name: /记下心情|更新心情/ })
+    .click();
   await expect(page.locator('.partner-moods')).toContainText(note);
   await page.reload();
   await expect(page.locator('.partner-moods')).toContainText(note);
@@ -1292,9 +1301,9 @@ test('ledger month filters and charts stay consistent after editing a category, 
   };
   const summary = async (income: string, expense: string, balance: string) => {
     for (const [label, value] of [
-      ['本月收入', income],
-      ['本月支出', expense],
-      ['本月结余', balance],
+      ['整月收入', income],
+      ['整月支出', expense],
+      ['整月结余', balance],
     ]) {
       await expect(
         page
@@ -1314,11 +1323,9 @@ test('ledger month filters and charts stay consistent after editing a category, 
       const modulePath = runtime.name;
       const { getInstanceByDom } = await import(/* @vite-ignore */ modulePath);
       const categoryChart = getInstanceByDom(
-        document.querySelector('[aria-label="本月支出分类饼图"]'),
+        document.querySelector('[aria-label$="支出分类饼图"]'),
       );
-      const trendChart = getInstanceByDom(
-        document.querySelector('[aria-label="本月每日收支柱状图"]'),
-      );
+      const trendChart = getInstanceByDom(document.querySelector('[aria-label$="每日收支柱状图"]'));
       if (
         !categoryChart ||
         !trendChart ||

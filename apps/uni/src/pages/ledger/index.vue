@@ -10,15 +10,12 @@
       <picker mode="date" fields="month" :value="month" @change="selectMonth($event.detail.value)">
         <view class="chip">{{ month || '选择月份' }} ▾</view>
       </picker>
+      <button v-if="!isCurrentMonth" class="text-action ui-reset month-reset" @click="resetMonth">
+        回到本月
+      </button>
       <view class="grow" />
       <wd-button size="small" @click="openNew">＋ 记一笔</wd-button>
     </view>
-    <input
-      class="search"
-      v-model="query"
-      aria-label="搜索分类、备注或付款人"
-      placeholder="搜索分类、备注或付款人"
-    />
     <view v-if="error" class="error-box">
       <view>{{ error }}</view>
       <wd-button class="retry-button" size="small" plain @click="load">重新加载</wd-button>
@@ -26,20 +23,25 @@
     <view v-if="loading && !hasLoaded" class="loading">账本打开中…</view>
     <view v-else-if="loading" class="meta" role="status">正在更新账本…</view>
     <template v-if="hasLoaded">
+      <view class="section-head overview-heading">
+        <view class="section-title">{{ monthLabel }} · 整月概览</view>
+      </view>
+      <view class="scope-note">以下概览与分类统计包含所选整月记录，不受明细筛选影响。</view>
       <view class="stat-grid">
         <view class="stat">
-          <view class="stat-label">本月收入</view>
+          <view class="stat-label">整月收入</view>
           <view class="stat-value amount-income">{{ money(summary.income) }}</view>
         </view>
         <view class="stat">
-          <view class="stat-label">本月支出</view>
+          <view class="stat-label">整月支出</view>
           <view class="stat-value amount-expense">{{ money(summary.expense) }}</view>
         </view>
         <view class="stat">
-          <view class="stat-label">本月结余</view>
+          <view class="stat-label">整月结余</view>
           <view class="stat-value">{{ money(summary.income - summary.expense) }}</view>
         </view>
       </view>
+      <view class="expense-insight">{{ expenseHint }}</view>
       <view class="section-head">
         <view class="section-title">支出去哪里了</view>
       </view>
@@ -53,10 +55,10 @@
             <view class="progress-bar" :style="{ width: item.percent + '%' }" />
           </view>
         </view>
-        <view v-if="!categoryStats.length" class="no-data">这个月还没有支出</view>
+        <view v-if="!categoryStats.length" class="no-data">所选月份还没有支出</view>
       </view>
       <view class="section-head">
-        <view class="section-title">最近六个月</view>
+        <view class="section-title">截至 {{ monthLabel }} 的六个月</view>
       </view>
       <view class="card">
         <view v-for="point in trend" :key="point.month" class="between mini-card">
@@ -67,6 +69,18 @@
           </view>
         </view>
       </view>
+      <view class="section-head">
+        <view class="section-title">账目明细</view>
+        <button v-if="hasFilter" class="text-action ui-reset detail-reset" @click="clearFilters">
+          清除筛选
+        </button>
+      </view>
+      <input
+        class="search"
+        v-model="query"
+        aria-label="搜索分类、备注或付款人"
+        placeholder="搜索分类、备注或付款人"
+      />
       <view class="chips">
         <button
           v-for="option in filters"
@@ -79,6 +93,14 @@
         >
           {{ option.label }}
         </button>
+      </view>
+      <view class="matching-summary" role="status" aria-live="polite">
+        <view class="strong">匹配 {{ matchingSummary.count }} 笔</view>
+        <view
+          >收入 {{ money(matchingSummary.income) }} · 支出
+          {{ money(matchingSummary.expense) }}</view
+        >
+        <view class="scope-note">仅下方明细受关键词与收支条件影响，清除筛选会保留所选月份。</view>
       </view>
       <view v-for="item in filtered" :key="item.id" class="card">
         <view class="between">
@@ -93,9 +115,21 @@
           >
         </view>
         <view v-if="item.note" class="card-text">{{ item.note }}</view>
-        <view class="actions">
-          <button class="text-action ui-reset" @click="edit(item)">编辑</button>
-          <button class="text-action delete ui-reset" @click="remove(item)">删除</button>
+        <view class="actions ledger-actions">
+          <button
+            class="text-action ui-reset"
+            :aria-label="`编辑 ${item.date} ${item.category}账目`"
+            @click="edit(item)"
+          >
+            编辑
+          </button>
+          <button
+            class="text-action delete ui-reset"
+            :aria-label="`删除 ${item.date} ${item.category}账目`"
+            @click="remove(item)"
+          >
+            删除
+          </button>
         </view>
       </view>
       <EmptyState
@@ -103,7 +137,9 @@
         symbol="¥"
         :title="hasFilter ? '没有匹配的账本记录' : '这一页账本还是空的'"
         :description="
-          hasFilter ? '试试其他关键词、月份或收支类型。' : '今天的一杯咖啡，也值得好好记下。'
+          hasFilter
+            ? '试试其他关键词或收支类型；清除筛选会保留所选月份。'
+            : '所选月份还没有记录，可以切换月份，或记下新的一笔。'
         "
         :action="hasFilter ? '清除筛选' : '记第一笔'"
         @action="hasFilter ? clearFilters() : openNew()"
@@ -165,16 +201,20 @@ function selectMonth(value: string) {
   month.value = value;
 }
 function clearFilters() {
-  monthSelected.value = false;
-  month.value = today().slice(0, 7);
   filter.value = 'all';
   query.value = '';
 }
-const normalizedQuery = computed(() => query.value.trim().toLowerCase()),
-  monthly = computed(() => items.value.filter((x) => x.date?.startsWith(month.value))),
-  hasFilter = computed(
-    () => monthSelected.value || filter.value !== 'all' || !!normalizedQuery.value,
+function resetMonth() {
+  monthSelected.value = false;
+  month.value = today().slice(0, 7);
+}
+const monthLabel = computed(
+    () => `${month.value.slice(0, 4)} 年 ${Number(month.value.slice(5, 7))} 月`,
   ),
+  isCurrentMonth = computed(() => month.value === today().slice(0, 7)),
+  normalizedQuery = computed(() => query.value.trim().toLowerCase()),
+  monthly = computed(() => items.value.filter((x) => x.date?.startsWith(month.value))),
+  hasFilter = computed(() => filter.value !== 'all' || !!normalizedQuery.value),
   filtered = computed(() =>
     monthly.value
       .filter(
@@ -195,6 +235,15 @@ const normalizedQuery = computed(() => query.value.trim().toLowerCase()),
       { income: 0, expense: 0 },
     ),
   ),
+  matchingSummary = computed(() =>
+    filtered.value.reduce(
+      (s, x) => {
+        s[x.type] += x.amountCents;
+        return s;
+      },
+      { count: filtered.value.length, income: 0, expense: 0 },
+    ),
+  ),
   categoryStats = computed(() => {
     const groups: Record<string, number> = {};
     monthly.value
@@ -207,6 +256,14 @@ const normalizedQuery = computed(() => query.value.trim().toLowerCase()),
         percent: Math.round((total / (summary.value.expense || 1)) * 100),
       }))
       .sort((a, b) => b.total - a.total);
+  }),
+  expenseHint = computed(() => {
+    const top = categoryStats.value[0];
+    if (!top) return '所选月份暂无支出记录，暂不能比较分类。';
+    const leaders = categoryStats.value.filter((item) => item.total === top.total);
+    if (leaders.length > 1)
+      return `支出并列最多：${leaders.map((item) => item.name).join('、')} · 各 ${money(top.total)}`;
+    return `支出最多：${top.name} · ${money(top.total)}，占整月支出 ${top.percent}%`;
   }),
   trend = computed(() =>
     Array.from({ length: 6 }, (_, i) => {
@@ -253,9 +310,63 @@ async function saveForm() {
     const amountCents = centsFromInput(amount.value);
     if (amountCents <= 0) throw Error('金额要大于 0');
     if (!form.category.trim()) throw Error('请写一个分类');
-    await save({ ...form, amountCents }, editing.value?.id);
+    const id = editing.value?.id;
+    const savedMonth = form.date.slice(0, 7);
+    const saved = await save({ ...form, amountCents }, id);
+    if (saved && !id) {
+      selectMonth(savedMonth);
+      clearFilters();
+    }
   } catch (e) {
     formError.value = e.message;
   }
 }
 </script>
+<style scoped lang="scss">
+.toolbar {
+  flex-wrap: wrap;
+}
+.overview-heading {
+  margin-bottom: 10rpx;
+}
+.scope-note {
+  color: #756956;
+  font-size: 24rpx;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.expense-insight {
+  margin-top: 22rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background: var(--soft);
+  color: #655846;
+  font-size: 26rpx;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.matching-summary {
+  margin: 20rpx 0;
+  padding: 24rpx;
+  border: 2rpx solid #e8ddcd;
+  border-radius: 22rpx;
+  background: #fffdf8;
+  color: #655846;
+  font-size: 26rpx;
+  line-height: 1.8;
+}
+.ledger-actions button.text-action.ui-reset,
+button.month-reset.ui-reset,
+button.detail-reset.ui-reset {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ledger-actions button.text-action.ui-reset {
+  border: 2rpx solid #e8ddcd;
+  border-radius: 16rpx;
+}
+</style>

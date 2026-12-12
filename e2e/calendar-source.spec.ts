@@ -97,7 +97,9 @@ test('mobile Web opens a recurring calendar occurrence at its original record', 
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(390);
-    await link.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await link.evaluate((element) =>
+      element.scrollIntoView({ block: 'center', inline: 'nearest' }),
+    );
     await page.screenshot({ path: 'test-results/calendar-source-web-mobile.jpg', fullPage: false });
     await link.click();
 
@@ -108,7 +110,7 @@ test('mobile Web opens a recurring calendar occurrence at its original record', 
     await expect(original).toBeFocused();
     await expect(original).toContainText(title);
     await expect(original).toContainText(originalDate);
-    await expect(page.getByText('来自共享日历', { exact: true })).toBeVisible();
+    await expect(page.getByText('正在查看单条记录', { exact: true })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.screenshot({
       path: 'test-results/calendar-source-web-record-mobile.jpg',
@@ -116,7 +118,7 @@ test('mobile Web opens a recurring calendar occurrence at its original record', 
     });
     await page.getByRole('link', { name: '查看全部', exact: true }).click();
     await expect(page).toHaveURL((url) => url.pathname === '/anniversaries' && !url.search);
-    await expect(page.getByText('来自共享日历', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('正在查看单条记录', { exact: true })).toHaveCount(0);
     await expect(original).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
