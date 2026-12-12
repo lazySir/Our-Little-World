@@ -21,6 +21,12 @@ const before = { id: 'old-order', status: 'pending', note: '旧点单', items: [
 const after = { ...before, status: 'done', note: '最新点单' };
 function setup() {
   const vue = require('vue');
+  const storage = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  };
   const reads: ReturnType<typeof deferred>[] = [];
   const rice = { id: 'rice', name: '米饭', priceCents: 200 };
   const filename = fileURLToPath(new URL('../src/pages/MealsPage.vue', import.meta.url));
@@ -43,6 +49,7 @@ function setup() {
       useResource: () => ({ items: vue.ref([rice]), loading: vue.ref(false), error: vue.ref('') }),
     },
     '../api': {
+      getBase: () => '/api',
       api: {
         get: (path: string) => {
           assert.equal(path, '/orders');
@@ -55,12 +62,16 @@ function setup() {
         delete: async () => ({}),
       },
     },
+    '../stores/session': {
+      useSession: () => vue.reactive({ user: { id: 'owner' }, space: { id: 'space' } }),
+    },
   };
-  new Function('require', 'module', 'exports', output)(
+  new Function('require', 'module', 'exports', 'localStorage', output)(
     (specifier: string) =>
       dependencies[specifier] || (specifier.endsWith('.vue') ? {} : require(specifier)),
     module,
     module.exports,
+    localStorage,
   );
   const view = module.exports.default.setup({}, { expose() {} });
   return { view, reads, rice };

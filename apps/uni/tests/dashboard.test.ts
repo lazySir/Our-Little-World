@@ -61,6 +61,7 @@ function setup(
   const writes: any[] = [];
   const notices: string[] = [];
   const navigations: string[] = [];
+  const sourceOpens: any[] = [];
   const session = { user: { id: 'owner' }, load: async () => true };
   let show!: (event?: unknown) => Promise<void>;
   let refresh!: (event?: unknown) => Promise<void>;
@@ -84,6 +85,11 @@ function setup(
     },
     '../../stores/session': { useSession: () => session },
     '../../lib/domain': domain,
+    '../../lib/calendar-source': {
+      openCalendarSource(event: any, onFailure: () => void) {
+        sourceOpens.push({ event, onFailure });
+      },
+    },
     '../../lib/api': {
       request: async (path: string, method?: string, body?: any) => {
         if (method === 'POST') {
@@ -141,6 +147,7 @@ function setup(
     writes,
     notices,
     navigations,
+    sourceOpens,
     api: dependencies['../../lib/api'],
     session,
     show: (event?: unknown) => show(event),
@@ -177,6 +184,28 @@ test('home previews up to four pending wishes between its feature grid and recen
   assert.ok(
     featureIndex < headingIndex && headingIndex < previewIndex && previewIndex < memoryIndex,
   );
+});
+
+test('home brings an older due wish into the preview and opens that exact wish', async (t) => {
+  const s = setup(t);
+  await s.view.load();
+  s.view.dashboard.value.pendingWishes = Array.from({ length: 4 }, (_, index) => ({
+    id: 'new-' + index,
+    title: '最近新增的愿望 ' + (index + 1),
+  }));
+  s.view.dashboard.value.dueWishes = [
+    { id: 'older-due', title: '不会被挤掉的到期计划', targetDate: '2026-10-01' },
+  ];
+
+  const rendered = nodes(s.render());
+  const preview = rendered.find((node) => node.props?.class?.split(' ').includes('home-wishes'));
+  const rows = nodes(preview).filter((node) => node.type === 'wd-cell');
+  assert.equal(rows[0].props.title, '不会被挤掉的到期计划');
+  assert.match(rows[0].props.label, /已到目标日期/);
+  assert.equal(rows.length, 4);
+
+  s.view.openWish(s.view.wishPreview.value[0]);
+  assert.deepEqual(s.sourceOpens[0].event, { kind: 'wish', sourceId: 'older-due' });
 });
 
 test('home hides default empty content after the first dashboard read fails and offers retry', async (t) => {

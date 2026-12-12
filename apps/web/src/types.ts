@@ -128,9 +128,11 @@ export interface Dashboard {
   recentMemories: Memory[];
   upcomingAnniversaries: Anniversary[];
   pendingWishes: Wish[];
+  dueWishes?: { id: string; title: string; targetDate: string }[];
   moods: Mood[];
 }
-export type CalendarEventKind = 'anniversary' | 'wish' | 'letter' | 'memory' | 'growth' | 'mood' | 'baby';
+export type CalendarEventKind =
+  'anniversary' | 'wish' | 'letter' | 'memory' | 'growth' | 'mood' | 'baby';
 export interface CalendarEvent {
   id: string;
   sourceId: string;

@@ -8,7 +8,13 @@ import ts from 'typescript';
 import * as domain from '../src/domain.ts';
 
 const require = createRequire(import.meta.url);
-function setup() {
+function setup(
+  options: {
+    storage?: Map<string, string>;
+    seedCart?: boolean;
+    initialLoading?: boolean;
+  } = {},
+) {
   const vue = require('vue');
   const rice = {
     id: 'rice',
@@ -28,6 +34,15 @@ function setup() {
   };
   const writes: { body: any; resolve: (value?: any) => void; reject: (error: Error) => void }[] =
     [];
+  const storage = options.storage ?? new Map<string, string>();
+  const resourceItems = vue.ref([rice, tea]);
+  const resourceLoading = vue.ref(options.initialLoading ?? false);
+  const localStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  };
+  const session = vue.reactive({ user: { id: 'owner' }, space: { id: 'space' } });
   const filename = fileURLToPath(new URL('../src/pages/MealsPage.vue', import.meta.url));
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor;
   const output = ts.transpileModule(compileScript(descriptor, { id: 'meals-test' }).content, {
@@ -40,30 +55,35 @@ function setup() {
     '../domain': domain,
     '../composables/resource': {
       useResource: () => ({
-        items: vue.ref([rice, tea]),
-        loading: vue.ref(false),
+        items: resourceItems,
+        loading: resourceLoading,
         error: vue.ref(''),
       }),
     },
     '../api': {
+      getBase: () => '/api',
       api: {
         get: async () => [],
         post: (_path: string, body: any) =>
           new Promise((resolve, reject) => writes.push({ body, resolve, reject })),
       },
     },
+    '../stores/session': { useSession: () => session },
   };
-  new Function('require', 'module', 'exports', output)(
+  new Function('require', 'module', 'exports', 'localStorage', output)(
     (specifier: string) =>
       dependencies[specifier] || (specifier.endsWith('.vue') ? {} : require(specifier)),
     module,
     module.exports,
+    localStorage,
   );
   const view = module.exports.default.setup({}, { expose() {} });
-  view.add(rice);
-  view.orderNote.value = '第一单';
-  view.orderDialog.value = true;
-  return { view, writes, rice, tea };
+  if (options.seedCart !== false) {
+    view.add(rice);
+    view.orderNote.value = '第一单';
+    view.orderDialog.value = true;
+  }
+  return { view, writes, rice, tea, storage, session, resourceItems, resourceLoading };
 }
 
 test('a pending order cannot change the submitted basket or clear a new selection', async () => {
@@ -164,4 +184,49 @@ test('basket summary counts portions and distinguishes unpriced items from a com
   view.minus(view.items.value[2]);
   assert.equal(view.totalQuantity.value, 3);
   assert.equal(view.unpricedCount.value, 0);
+});
+
+test('meal basket stores only menu ids and quantities under the active account scope', () => {
+  const { view, rice, tea, storage } = setup({ seedCart: false });
+  view.add(rice);
+  view.add(tea);
+  view.add(tea);
+  const key = 'little-world-meal-cart:v1:%2Fapi:space:owner';
+  assert.deepEqual(JSON.parse(storage.get(key)!), { rice: 1, tea: 2 });
+  assert.doesNotMatch(storage.get(key)!, /第一单|token|name|price|note/i);
+
+  view.minus(tea);
+  assert.deepEqual(JSON.parse(storage.get(key)!), { rice: 1, tea: 1 });
+  view.minus(tea);
+  assert.deepEqual(JSON.parse(storage.get(key)!), { rice: 1 });
+});
+
+test('meal basket restores only valid selections and drops deleted or malformed menu ids', () => {
+  const { storage } = setup({ seedCart: false });
+  storage.set(
+    'little-world-meal-cart:v1:%2Fapi:space:owner',
+    JSON.stringify({ rice: 2, 'gone-item': 1, __proto__: 3, tea: 101, malformed: '1' }),
+  );
+  const restored = setup({ storage, seedCart: false, initialLoading: true });
+  restored.resourceLoading.value = false;
+  assert.deepEqual({ ...restored.view.cart }, { rice: 2 });
+  assert.deepEqual(JSON.parse(storage.get('little-world-meal-cart:v1:%2Fapi:space:owner')!), {
+    rice: 2,
+  });
+});
+
+test('meal basket is isolated by user and space and cleared after a successful order', async () => {
+  const { view, writes, rice, storage, session } = setup({ seedCart: false });
+  const ownerKey = 'little-world-meal-cart:v1:%2Fapi:space:owner';
+  view.add(rice);
+  session.user.id = 'partner';
+  assert.deepEqual({ ...view.cart }, {});
+  assert.deepEqual(JSON.parse(storage.get(ownerKey)!), { rice: 1 });
+  view.add(rice);
+  const partnerKey = 'little-world-meal-cart:v1:%2Fapi:space:partner';
+  assert.deepEqual(JSON.parse(storage.get(partnerKey)!), { rice: 1 });
+  const pending = view.submitOrder();
+  writes[0].resolve({ id: 'saved' });
+  await pending;
+  assert.equal(storage.has(partnerKey), false);
 });

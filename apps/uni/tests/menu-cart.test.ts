@@ -249,3 +249,64 @@ test('a refreshed basket retains its surviving draft and note after a failed loc
   s.view.change('rice', 1);
   assert.equal(s.view.cartCount.value, 4);
 });
+
+test('the menu helper suggests within the current results and never adds to the basket by itself', async () => {
+  const s = setup();
+  await s.show();
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0;
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'rice');
+    assert.equal(s.view.cartCount.value, 0);
+    assert.match(textOf(s.render()).replace(/\s+/g, ' '), /随机候选 · 仍由你决定是否加入/);
+
+    Math.random = () => 0.99;
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'soup');
+    assert.equal(s.view.cartCount.value, 0);
+
+    s.view.category.value = 'drink';
+    assert.equal(s.view.suggestion.value, undefined);
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'tea');
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test('the menu helper requires confirmation and resets stale suggestions after filter changes', async () => {
+  const s = setup();
+  await s.show();
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0;
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'rice');
+    assert.equal(s.view.cart.rice, undefined);
+
+    s.view.confirmSuggestion();
+    assert.equal(s.view.cart.rice, 1);
+    assert.equal(s.view.suggestion.value, undefined);
+    assert.equal(s.orderWrites().length, 0);
+
+    s.view.query.value = 'no match';
+    assert.equal(s.view.suggestion.value, undefined);
+    const rendered = s.render();
+    assert.equal(
+      nodes(rendered).some((node) => node.props?.class === 'choice-panel card'),
+      false,
+    );
+    const emptyState = nodes(rendered).find((node) => node.type === 'EmptyState');
+    assert.equal(emptyState?.props?.title, '没有匹配的菜单');
+    assert.equal(emptyState?.props?.action, '清除筛选');
+
+    s.view.query.value = '米饭';
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'rice');
+    s.view.chooseMeal();
+    assert.equal(s.view.suggestion.value.id, 'rice');
+  } finally {
+    Math.random = originalRandom;
+  }
+});

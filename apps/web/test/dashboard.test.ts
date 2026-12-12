@@ -194,7 +194,7 @@ test('dashboard picks the earliest due wish only from returned records using the
   s.view.data.value.upcomingAnniversaries = [
     { id: 'later', title: '下个月', date: '2026-11-10', recurring: false },
   ];
-  s.view.data.value.pendingWishes = [
+  s.view.data.value.dueWishes = [
     { id: 'future', title: '明天再说', targetDate: '2026-11-01' },
     { id: 'today', title: '今天的约定', targetDate: serverDate },
     { id: 'earliest', title: '一起聊聊计划', targetDate: '2026-10-01' },

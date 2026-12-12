@@ -96,9 +96,11 @@ export interface Dashboard {
   recentMemories: LivingRecord[];
   upcomingAnniversaries: LivingRecord[];
   pendingWishes: LivingRecord[];
+  dueWishes?: Pick<LivingRecord, 'id' | 'title' | 'targetDate'>[];
   moods: LivingRecord[];
 }
-export type CalendarEventKind = 'anniversary' | 'wish' | 'letter' | 'memory' | 'growth' | 'mood' | 'baby';
+export type CalendarEventKind =
+  'anniversary' | 'wish' | 'letter' | 'memory' | 'growth' | 'mood' | 'baby';
 export interface CalendarEvent {
   id: string;
   sourceId: string;

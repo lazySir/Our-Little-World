@@ -1,9 +1,14 @@
 import { test as base, expect, type Page, type Locator, type Route } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { readE2ESetupToken } from '../../../../e2e/setup-token.mts';
 
 const api = 'http://127.0.0.1:3002/api';
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const sharp = createRequire(import.meta.url)('sharp');
 const sheet = (page: Page) => page.locator('.sheet:visible');
 const field = (box: Locator, label: string) =>
   box
@@ -25,6 +30,8 @@ async function visit(page: Page, feature: string, title: string) {
   await expect(page.locator('.error-box')).toHaveCount(0);
 }
 async function signIn(page: Page) {
+  await page.goto('/#/pages/auth/index');
+  await page.evaluate(() => (window as any).uni.removeStorageSync('little-world-token'));
   await page.goto('/#/pages/auth/index');
   await expect(page.locator('.title')).toHaveText('欢迎来到我们的小世界');
   const server = field(page.locator('.auth-page'), '小世界服务地址');
@@ -97,10 +104,12 @@ async function createMenu(
   headers: Record<string, string>,
   name: string,
   priceCents: number,
+  category: 'dish' | 'drink' | 'restaurant' = 'dish',
+  description = '',
 ) {
   const response = await request.post(`${api}/menu`, {
     headers,
-    data: { name, category: 'dish', priceCents },
+    data: { name, category, priceCents, description },
   });
   expect(response.ok(), await response.text()).toBeTruthy();
   return response.json();
@@ -168,6 +177,12 @@ async function assertHealthy(page: Page, errors: string[]) {
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
+async function assertTouchTarget(locator: Locator) {
+  const box = await locator.boundingBox();
+  expect(box).toBeTruthy();
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+}
 
 test('uni H5 menu deletion keeps surviving basket quantities and total until the last selection is deleted', async ({
   page,
@@ -226,6 +241,160 @@ test('uni H5 menu deletion keeps surviving basket quantities and total until the
     path: test.info().outputPath('basket-after-last-deletion.png'),
     fullPage: true,
   });
+});
+
+test('uni H5 meal helper filters candidates and adds one only after an accessible confirmation', async ({
+  page,
+  request,
+  world,
+}) => {
+  test.setTimeout(180000);
+  const firstName = '番茄面';
+  const secondName = '菌菇饭';
+  const drinkName = '桂花茶';
+  const markerDescription = `今晚晚餐 · ${world.marker}`;
+  const prices = new Map([
+    [firstName, 1280],
+    [secondName, 1540],
+  ]);
+  const createdIds: string[] = [];
+  try {
+    const first = await createMenu(
+      request,
+      world.headers,
+      firstName,
+      prices.get(firstName)!,
+      'dish',
+      markerDescription,
+    );
+    createdIds.push(first.id);
+    const second = await createMenu(
+      request,
+      world.headers,
+      secondName,
+      prices.get(secondName)!,
+      'dish',
+      markerDescription,
+    );
+    createdIds.push(second.id);
+    const drink = await createMenu(
+      request,
+      world.headers,
+      drinkName,
+      520,
+      'drink',
+      markerDescription,
+    );
+    createdIds.push(drink.id);
+
+    await visit(page, 'menu', '今天吃什么');
+    const searchHost = page.locator('.search');
+    await expect(searchHost).toHaveAttribute('aria-label', '搜索想吃的');
+    const search = searchHost.getByRole('textbox');
+    await search.fill(world.marker);
+    await expect(page.getByRole('button', { name: '菜品，已选中' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const menuCard = (name: string) =>
+      page.locator('.card').filter({
+        has: page.locator('.card-title').filter({ hasText: name }),
+      });
+    const firstCard = menuCard(firstName);
+    const secondCard = menuCard(secondName);
+    await page.getByRole('button', { name: '饮品，切换分类' }).click();
+    await expect(page.locator('.card').filter({ hasText: drinkName })).toBeVisible();
+    await expect(firstCard).toHaveCount(0);
+    await expect(secondCard).toHaveCount(0);
+    await page.getByRole('button', { name: '菜品，切换分类' }).click();
+    await expect(firstCard).toBeVisible();
+    await expect(secondCard).toBeVisible();
+    await expect(page.getByText(drinkName, { exact: true })).toHaveCount(0);
+
+    const helpButton = page.getByRole('button', { name: '帮我选一道' });
+    await expect(helpButton).toBeVisible();
+    await assertTouchTarget(helpButton);
+    await press(page, '帮我选一道');
+    const panel = page.locator('.choice-panel');
+    const candidate = panel.locator('.between .meta');
+    await expect(candidate).not.toHaveText('从当前筛选的 2 项中挑一道');
+    const firstCandidate = (await candidate.innerText()).trim();
+    expect([...prices.keys()]).toContain(firstCandidate);
+    await expect(panel).toContainText('随机候选 · 仍由你决定是否加入');
+    await expect(page.locator('.sticky-cart')).toHaveCount(0);
+    await expect(firstCard.locator('.quantity')).toContainText('0');
+    await expect(secondCard.locator('.quantity')).toContainText('0');
+
+    const changeButton = page.getByRole('button', { name: '换一道' });
+    await expect(changeButton).toBeVisible();
+    await press(page, '换一道');
+    await expect(candidate).not.toHaveText(firstCandidate);
+    const secondCandidate = (await candidate.innerText()).trim();
+    expect([...prices.keys()]).toContain(secondCandidate);
+    expect(secondCandidate).not.toBe(firstCandidate);
+    await expect(page.locator('.sticky-cart')).toHaveCount(0);
+
+    const confirmButton = page.getByRole('button', { name: '就选它，加入一份' });
+    await expect(confirmButton).toBeVisible();
+    await assertTouchTarget(confirmButton);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(confirmButton).toBeInViewport();
+    await page.evaluate(() => document.fonts.ready);
+    const screenshotText = await page.evaluate((marker) => {
+      const search = document.querySelector('.search input') as HTMLInputElement | null;
+      if (!search) throw new Error('The H5 search input was not found');
+      const descriptions = Array.from(document.querySelectorAll('.card .card-text'));
+      const originalDescriptions = descriptions.map((element) => element.textContent || '');
+      search.value = '今晚晚餐';
+      descriptions.forEach((element) => {
+        element.textContent = (element.textContent || '').replace(` · ${marker}`, '');
+      });
+      return { originalSearch: marker, originalDescriptions };
+    }, world.marker);
+    try {
+      await mkdir(resolve(root, 'docs/images/readme/guide'), { recursive: true });
+      const screenshot = await page.screenshot({ animations: 'disabled' });
+      const { width = 390, height = 844 } = await sharp(screenshot).metadata();
+      const caption = Buffer.from(
+        `<svg width="${width}" height="84" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="#f5efe4"/><text x="20" y="33" font-family="Microsoft YaHei, sans-serif" font-size="17" font-weight="bold" fill="#514638">菜单随机候选：筛选后再确认加入</text><text x="20" y="62" font-family="Microsoft YaHei, sans-serif" font-size="14" fill="#756956">H5 浏览器预览 · 手机视口 ${width} × ${height}</text></svg>`,
+      );
+      await sharp({
+        create: { width, height: height + 84, channels: 3, background: '#f5efe4' },
+      })
+        .composite([
+          { input: caption, top: 0, left: 0 },
+          { input: screenshot, top: 84, left: 0 },
+        ])
+        .png()
+        .toFile(resolve(root, 'docs/images/readme/guide/uni-meal-decision-h5.png'));
+    } finally {
+      await page.evaluate(({ originalSearch, originalDescriptions }) => {
+        const search = document.querySelector('.search input') as HTMLInputElement | null;
+        if (search) search.value = originalSearch;
+        Array.from(document.querySelectorAll('.card .card-text')).forEach((element, index) => {
+          element.textContent = originalDescriptions[index] || '';
+        });
+      }, screenshotText);
+    }
+
+    await press(page, '就选它，加入一份');
+    const cart = page.locator('.sticky-cart');
+    await expect(cart).toContainText('这一顿 · 1 份');
+    await expect(cart).toContainText(`¥${(prices.get(secondCandidate)! / 100).toFixed(2)}`);
+    await expect(page.locator('.card').filter({ hasText: drinkName })).toHaveCount(0);
+    const selectedCard = page.locator('.card').filter({ hasText: secondCandidate });
+    const unselectedName = secondCandidate === firstName ? secondName : firstName;
+    const unselectedCard = page.locator('.card').filter({ hasText: unselectedName });
+    await expect(selectedCard.locator('.quantity')).toContainText('1');
+    await expect(unselectedCard.locator('.quantity')).toContainText('0');
+
+    await assertHealthy(page, world.errors);
+  } finally {
+    for (const id of createdIds) {
+      const response = await request.delete(`${api}/menu/${id}`, { headers: world.headers });
+      expect(response.ok(), await response.text()).toBeTruthy();
+    }
+  }
 });
 
 for (const action of ['create', 'complete', 'delete'] as const) {

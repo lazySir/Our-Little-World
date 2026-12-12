@@ -58,7 +58,7 @@ const actions = computed<HomeAction[]>(() => {
       icon: 'calendar',
       to: recordLink('/anniversaries', anniversary.id),
     });
-  const wish = [...(data.value?.pendingWishes || [])]
+  const wish = [...(data.value?.dueWishes || data.value?.pendingWishes || [])]
     .filter((item) => item.targetDate && item.targetDate <= dashboardDate.value)
     .sort((a, b) => a.targetDate!.localeCompare(b.targetDate!))[0];
   if (wish)

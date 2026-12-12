@@ -63,9 +63,7 @@ export class ResourcesService {
     const memoryIdsByWishId = new Map<string, string>();
     if (kind === 'wishes' && rows.length) {
       const wishIds = new Set(rows.map((row) => row.id));
-      const conversions = await this.db.$queryRaw<
-        Array<{ id: string; sourceWishId: string }>
-      >`
+      const conversions = await this.db.$queryRaw<Array<{ id: string; sourceWishId: string }>>`
         SELECT "id", json_extract("data", '$.sourceWishId') AS "sourceWishId"
         FROM "Entry"
         WHERE "kind" = 'memories'
@@ -177,9 +175,7 @@ export class ResourcesService {
           AND json_extract("data", '$.sourceWishId') = ${wishId}
         LIMIT 1
       `;
-      return rows[0]
-        ? this.db.entry.findUnique({ where: { id: rows[0].id } })
-        : null;
+      return rows[0] ? this.db.entry.findUnique({ where: { id: rows[0].id } }) : null;
     };
     const existing = await findConversion();
     if (existing) return this.shape(existing, user);
@@ -264,6 +260,11 @@ export class ResourcesService {
         .sort((a, b) => a.daysUntil - b.daysUntil)
         .slice(0, 4),
       pendingWishes: wishes.filter((w) => w.status === 'todo').slice(0, 4),
+      dueWishes: wishes
+        .filter((wish) => wish.status === 'todo' && wish.targetDate && wish.targetDate <= date)
+        .sort((a, b) => a.targetDate.localeCompare(b.targetDate))
+        .slice(0, 4)
+        .map(({ id, title, targetDate }) => ({ id, title, targetDate })),
       moods: moods.filter((m) => m.date === date),
     };
   }

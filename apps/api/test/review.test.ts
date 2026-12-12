@@ -17,11 +17,15 @@ before(async () => {
   process.env.ASSET_SECRET = 'independent-review-asset-secret-123456';
   process.env.TZ = 'America/Los_Angeles';
   process.env.AUTO_BACKUP_HOURS = '0';
-  execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'migrate', 'deploy', '--config', 'prisma.config.ts'], {
-    cwd: path.join(__dirname, '..'),
-    stdio: 'pipe',
-    env: { ...process.env, RUST_LOG: 'info' },
-  });
+  execFileSync(
+    process.execPath,
+    [require.resolve('prisma/build/index.js'), 'migrate', 'deploy', '--config', 'prisma.config.ts'],
+    {
+      cwd: path.join(__dirname, '..'),
+      stdio: 'pipe',
+      env: { ...process.env, RUST_LOG: 'info' },
+    },
+  );
   const { createApp } = await import('../src/app');
   app = await createApp({ logger: false });
   await app.init();
@@ -292,5 +296,58 @@ test('upcoming dashboard anniversaries exclude past one-time dates before limiti
   assert.ok(
     dashboard.body.upcomingAnniversaries.some((row: any) => row.id === future.body.id),
     'past entries must not push the next future anniversary out of the dashboard limit',
+  );
+});
+
+test('dashboard returns the earliest due wishes from the full todo list without widening its preview', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 10, 17, 20, 0, 0) });
+  const createWish = async (title: string, targetDate?: string) => {
+    const response = await api
+      .post('/api/wishes')
+      .set(owner())
+      .send({ title, category: 'life', status: 'todo', ...(targetDate ? { targetDate } : {}) });
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    return response.body;
+  };
+
+  const earliest = await createWish('被前四项挡住的旧目标', '2026-11-01');
+  const secondDue = await createWish('较晚的旧目标', '2026-11-10');
+  const thirdDue = await createWish('今天之前到期', '2026-11-15');
+  const today = await createWish('今天到期', '2026-11-17');
+  for (let day = 18; day <= 22; day++) await createWish(`未来目标 ${day}`, `2026-11-${day}`);
+  await createWish('没有目标日期');
+  await createWish('已完成的旧目标', '2026-11-01').then(async (wish) => {
+    const response = await api
+      .patch(`/api/wishes/${wish.id}`)
+      .set(owner())
+      .send({ status: 'done' });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  });
+
+  const dashboard = await api.get('/api/dashboard').set(owner());
+  assert.equal(dashboard.status, 200);
+  assert.equal(
+    dashboard.body.pendingWishes.length,
+    4,
+    'the existing preview contract remains capped at four',
+  );
+  assert.ok(
+    !dashboard.body.pendingWishes.some((wish: any) => wish.id === earliest.id),
+    'the older due wish is outside the ordinary latest-created preview',
+  );
+  assert.deepEqual(
+    dashboard.body.dueWishes.map((wish: any) => ({ id: wish.id, targetDate: wish.targetDate })),
+    [
+      { id: earliest.id, targetDate: '2026-11-01' },
+      { id: secondDue.id, targetDate: '2026-11-10' },
+      { id: thirdDue.id, targetDate: '2026-11-15' },
+      { id: today.id, targetDate: '2026-11-17' },
+    ],
+  );
+  assert.ok(
+    dashboard.body.dueWishes.every(
+      (wish: any) =>
+        wish.status === undefined && Object.keys(wish).sort().join(',') === 'id,targetDate,title',
+    ),
   );
 });

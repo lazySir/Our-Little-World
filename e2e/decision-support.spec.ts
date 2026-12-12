@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
+import { resolve } from 'node:path';
 import { readE2ESetupToken } from './setup-token.mts';
 
 const api = 'http://127.0.0.1:3001/api';
@@ -58,8 +59,20 @@ for (const width of [1440, 375]) {
         status: 'todo',
         targetDate: f.date,
       });
+      for (let index = 1; index <= 5; index++) {
+        await f.add('/wishes', {
+          title: '较新的未安排愿望 ' + index,
+          category: 'life',
+          status: 'todo',
+        });
+      }
       await page.goto('/');
       const actions = page.locator('.home-actions');
+      if (width === 375) {
+        await actions.screenshot({
+          path: resolve(process.cwd(), 'docs/images/readme/guide/home-actions-due-wish.png'),
+        });
+      }
       await expect(actions.getByRole('link', { name: /一起做一顿晚餐/ })).toHaveAttribute(
         'href',
         '/wishes?record=' + wish.id,
@@ -110,13 +123,31 @@ for (const width of [1440, 375]) {
       await expect(basket).toContainText('已选 2 份 · 2 项');
       await expect(basket).toContainText('48.00');
       await expect(basket).toContainText('1 项未填价格');
+      const persistedCart = await page.evaluate(() => {
+        const keys = Object.keys(localStorage).filter((key) =>
+          key.startsWith('little-world-meal-cart:v1:'),
+        );
+        return keys.map((key) => ({ key, value: localStorage.getItem(key) }));
+      });
+      expect(persistedCart).toHaveLength(1);
+      expect(JSON.parse(persistedCart[0].value!)).toEqual({ [dish.id]: 1, [tea.id]: 1 });
+      expect(persistedCart[0].value).not.toMatch(/token|note|price|name/i);
+      await page.reload();
+      await page.locator('.el-skeleton').waitFor({ state: 'hidden' });
+      const restoredBasket = page.getByRole('complementary', { name: '已选购物篮' });
+      await expect(restoredBasket).toContainText('已选 2 份 · 2 项');
+      await expect(restoredBasket).toContainText('48.00');
       await search.fill('一定没有这道菜');
       await expect(page.getByRole('heading', { name: '没有找到匹配的美味' })).toBeVisible();
       await page.getByRole('button', { name: '查看全部收藏', exact: true }).click();
       await expect(search).toHaveValue('');
       await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-      if (width === 375) await expect(basket).toBeInViewport();
-      else await basket.scrollIntoViewIfNeeded();
+      if (width === 375) {
+        await expect(basket).toBeInViewport();
+        await page.screenshot({
+          path: resolve(process.cwd(), 'docs/images/readme/guide/meal-cart-restored-web.png'),
+        });
+      } else await basket.scrollIntoViewIfNeeded();
       await basket.getByRole('button', { name: '查看购物篮', exact: true }).click();
       const dialog = page.locator('.el-dialog:visible');
       await expect(dialog).toContainText('合计仅包含已填价格的项目');

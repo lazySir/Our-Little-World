@@ -15,6 +15,7 @@
         v-for="option in filterCategories"
         :key="option.value"
         class="chip ui-reset"
+        role="button"
         :class="{ active: category === option.value }"
         :aria-label="`${option.label}，${category === option.value ? '已选中' : '切换分类'}`"
         :aria-pressed="category === option.value"
@@ -24,6 +25,7 @@
       </button>
       <button
         class="chip ui-reset"
+        role="button"
         :class="{ active: favoriteOnly }"
         aria-label="只看收藏"
         :aria-pressed="favoriteOnly"
@@ -39,6 +41,25 @@
     <view v-if="loading && !hasLoaded" class="loading">正在翻开菜单…</view>
     <view v-else-if="loading" class="meta" role="status">正在更新菜单…</view>
     <template v-if="hasLoaded">
+      <view v-if="filtered.length" class="choice-panel card">
+        <view class="between">
+          <view>
+            <view class="card-title">{{ suggestion ? '这道怎么样？' : '不想翻菜单？' }}</view>
+            <view class="meta">
+              {{ suggestion ? suggestion.name : '从当前筛选的 ' + filtered.length + ' 项中挑一道' }}
+            </view>
+          </view>
+          <wd-button role="button" size="small" plain :disabled="orderSaving" @click="chooseMeal()">
+            {{ suggestion ? (filtered.length > 1 ? '换一道' : '再看看') : '帮我选一道' }}
+          </wd-button>
+        </view>
+        <view v-if="suggestion" class="choice-confirm">
+          <view class="muted">随机候选 · 仍由你决定是否加入</view>
+          <wd-button role="button" size="small" :disabled="orderSaving" @click="confirmSuggestion">
+            就选它，加入一份
+          </wd-button>
+        </view>
+      </view>
       <view v-for="item in filtered" :key="item.id" class="card">
         <view class="row">
           <button
@@ -96,7 +117,11 @@
         v-if="!filtered.length"
         symbol="♨"
         :title="hasFilter ? '没有匹配的菜单' : '菜单还没有想吃的'"
-        :description="hasFilter ? '试试其他关键词、分类或收藏条件。' : '从一碗面、一杯茶或者一家喜欢的小店开始吧。'"
+        :description="
+          hasFilter
+            ? '试试其他关键词、分类或收藏条件。'
+            : '从一碗面、一杯茶或者一家喜欢的小店开始吧。'
+        "
         :action="hasFilter ? '清除筛选' : '添加想吃的'"
         @action="hasFilter ? clearFilters() : openNew()"
       /> </template
@@ -181,7 +206,7 @@
   >
 </template>
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import PageHeading from '../../components/PageHeading.vue';
 import EmptyState from '../../components/EmptyState.vue';
@@ -189,7 +214,14 @@ import EditorSheet from '../../components/EditorSheet.vue';
 import FormField from '../../components/FormField.vue';
 import PhotoPicker from '../../components/PhotoPicker.vue';
 import { useResource } from '../../lib/useResource';
-import { request, notify, confirm, assetUrl, previewPhotos, refreshAssetOnError } from '../../lib/api';
+import {
+  request,
+  notify,
+  confirm,
+  assetUrl,
+  previewPhotos,
+  refreshAssetOnError,
+} from '../../lib/api';
 import { money, centsFromInput, buildOrderItems } from '../../lib/domain';
 const { session, items, hasLoaded, loading, error, saving, editor, formError, load, save, remove } =
     useResource('menu'),
@@ -226,10 +258,27 @@ const filtered = computed(() =>
       `${x.name} ${x.description || ''}`.toLowerCase().includes(normalizedQuery.value),
   ),
 );
+const suggestedId = ref<string | null>(null);
+const suggestion = computed(() => filtered.value.find((item) => item.id === suggestedId.value));
+watch([category, normalizedQuery, favoriteOnly], () => (suggestedId.value = null), {
+  flush: 'sync',
+});
+function chooseMeal(random = Math.random) {
+  if (orderSaving.value || !filtered.value.length) return;
+  const candidates = filtered.value.filter((item) => item.id !== suggestion.value?.id);
+  const pool = candidates.length ? candidates : filtered.value;
+  suggestedId.value = pool[Math.floor(random() * pool.length)]?.id || null;
+}
+function confirmSuggestion() {
+  if (!suggestion.value || orderSaving.value) return;
+  change(suggestion.value.id, 1);
+  suggestedId.value = null;
+}
 function clearFilters() {
   query.value = '';
   category.value = 'all';
   favoriteOnly.value = false;
+  suggestedId.value = null;
 }
 const cartCount = computed(() => items.value.reduce((sum, item) => sum + (cart[item.id] || 0), 0)),
   cartTotal = computed(() =>
@@ -344,3 +393,23 @@ async function deleteOrder(order) {
 }
 onShow(loadOrders);
 </script>
+<style scoped>
+.choice-panel {
+  border-color: #dce5d4;
+  background: linear-gradient(125deg, #fffdf7, #f0f3e9);
+}
+
+.choice-panel :deep(.wd-button) {
+  min-height: 96rpx;
+}
+
+.choice-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #e4e7da;
+}
+</style>

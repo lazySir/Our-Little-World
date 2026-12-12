@@ -2,11 +2,13 @@
 import type { MenuItem, Order, Asset } from '../types';
 import { computed, reactive, ref, onMounted, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { api, assetUrl, refreshAssetOnError } from '../api';
+import { api, assetUrl, getBase, refreshAssetOnError } from '../api';
 import { useResource } from '../composables/resource';
+import { useSession } from '../stores/session';
 import { menuCategories, money } from '../domain';
 import PhotoUpload from '../components/PhotoUpload.vue';
 const { items, loading, error, load, save, remove } = useResource<MenuItem>('/menu');
+const session = useSession();
 const orders = ref<Order[]>([]),
   cart = reactive<Record<string, number>>({}),
   assets = ref<Asset[]>([]);
@@ -29,6 +31,82 @@ const form = reactive({
   assetId: null as string | null,
 });
 const orderNote = ref('');
+const cartStorageKey = computed(() => {
+  const userId = session.user?.id,
+    spaceId = session.space?.id;
+  if (!userId || !spaceId) return '';
+  let base = '/api';
+  try {
+    base = getBase();
+  } catch {
+    // Storage can be unavailable in restricted browser modes; the basket still works in memory.
+  }
+  return [
+    'little-world-meal-cart:v1',
+    encodeURIComponent(base),
+    encodeURIComponent(spaceId),
+    encodeURIComponent(userId),
+  ].join(':');
+});
+function readCart(key: string): Record<string, number> {
+  if (!key) return {};
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(
+          ([id, quantity]) =>
+            /^[a-z0-9_-]{1,128}$/i.test(id) &&
+            Number.isInteger(quantity) &&
+            (quantity as number) > 0 &&
+            (quantity as number) <= 99,
+        )
+        .slice(0, 1000),
+    ) as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+function saveCart(key: string) {
+  if (!key) return;
+  try {
+    const selected = Object.fromEntries(
+      Object.entries(cart).filter(([, quantity]) => quantity > 0),
+    );
+    if (Object.keys(selected).length) localStorage.setItem(key, JSON.stringify(selected));
+    else localStorage.removeItem(key);
+  } catch {
+    // Basket persistence is best effort; a storage quota or policy must not block ordering.
+  }
+}
+let activeCartKey = '',
+  switchingCartScope = false;
+watch(
+  cartStorageKey,
+  (key) => {
+    switchingCartScope = true;
+    Object.keys(cart).forEach((id) => delete cart[id]);
+    activeCartKey = key;
+    Object.assign(cart, readCart(key));
+    switchingCartScope = false;
+  },
+  { immediate: true, flush: 'sync' },
+);
+watch(cart, () => !switchingCartScope && saveCart(activeCartKey), { deep: true, flush: 'sync' });
+watch(
+  [items, loading, error],
+  ([menu, isLoading, loadError]) => {
+    if (isLoading || loadError) return;
+    const validIds = new Set(menu.map((item) => item.id));
+    Object.keys(cart).forEach((id) => {
+      if (!validIds.has(id)) delete cart[id];
+    });
+  },
+  { flush: 'sync' },
+);
 const menuPhoto = computed({
   get: () => (form.assetId ? [form.assetId] : []),
   set: (v) => (form.assetId = v[0] || null),

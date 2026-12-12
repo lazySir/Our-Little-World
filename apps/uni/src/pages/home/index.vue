@@ -86,15 +86,15 @@
         <view class="section-title">我们的待办愿望</view>
         <button class="text-action ui-reset" @click="go('/pages/wishes/index')">查看全部 →</button>
       </view>
-      <view v-if="dashboard?.pendingWishes?.length" class="card home-wishes">
+      <view v-if="wishPreview.length" class="card home-wishes">
         <wd-cell-group border>
           <wd-cell
-            v-for="wish in dashboard.pendingWishes.slice(0, 4)"
+            v-for="wish in wishPreview"
             :key="wish.id"
             :title="wish.title"
-            :label="wish.targetDate ? `目标 ${wish.targetDate}` : ''"
+            :label="wishLabel(wish)"
             :is-link="true"
-            @click="go('/pages/wishes/index')"
+            @click="openWish(wish)"
           />
         </wd-cell-group>
       </view>
@@ -162,6 +162,7 @@ import { onShow, onPullDownRefresh } from '@dcloudio/uni-app';
 import EmptyState from '../../components/EmptyState.vue';
 import { useSession } from '../../stores/session';
 import { request, notify, navigate } from '../../lib/api';
+import { openCalendarSource } from '../../lib/calendar-source';
 import { money } from '../../lib/domain';
 import type { Dashboard } from '../../types';
 const session = useSession(),
@@ -175,6 +176,16 @@ const session = useSession(),
 const partnerMoods = computed(() =>
   (dashboard.value?.moods || []).filter((entry) => entry.authorId !== session.user?.id),
 );
+const dueWishIds = computed(
+  () => new Set((dashboard.value?.dueWishes || []).map((wish) => wish.id)),
+);
+const wishPreview = computed(() => {
+  const due = dashboard.value?.dueWishes || [];
+  const pending = dashboard.value?.pendingWishes || [];
+  return [...due, ...pending.filter((wish) => !dueWishIds.value.has(wish.id))]
+    .filter((wish, index, all) => all.findIndex((candidate) => candidate.id === wish.id) === index)
+    .slice(0, 4);
+});
 const moods = [
   { value: 'great', label: '闪闪发光', icon: '☀' },
   { value: 'good', label: '还不错', icon: '🌿' },
@@ -200,6 +211,19 @@ const initial = computed(() => session.user?.nickname?.slice(0, 1) || '我'),
   );
 function go(url) {
   navigate(url);
+}
+function wishLabel(wish) {
+  if (!wish.targetDate) return '';
+  return dueWishIds.value.has(wish.id)
+    ? '已到目标日期 · ' + wish.targetDate + ' · 点开查看这件事'
+    : '目标 ' + wish.targetDate;
+}
+function openWish(wish) {
+  if (dueWishIds.value.has(wish.id)) {
+    openCalendarSource({ kind: 'wish', sourceId: wish.id }, () => notify('暂时无法打开这个愿望'));
+    return;
+  }
+  go('/pages/wishes/index');
 }
 let loadVersion = 0;
 async function load(force = false) {
